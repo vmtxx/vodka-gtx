@@ -5087,7 +5087,11 @@ impl State {
             if plan.memory || plan.structures {
                 crate::bvh::walker_bound(&stage.shader.hash);
             }
-            if stage.walks_listed {
+            // Ray-miss mode lowered a listed program's sites as misses: it walks nothing and
+            // binds no structure (`crate::rt::ray_miss`).
+            let misses_listed = crate::rt::ray_miss()
+                && u64::from_str_radix(&stage.shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed);
+            if stage.walks_listed && !misses_listed {
                 crate::rt::walks_bound(&stage.shader.hash);
             }
             // Structures it picks from the view heap: kept for the list, or the dispatch is
@@ -5098,7 +5102,7 @@ impl State {
             // A program that reads title memory by address and traces no host structure walks
             // the console's structures, which nothing builds: the dispatch is dropped
             // (`LARP_DROP_UNBUILT_RT=0` runs it).
-            if plan.memory && !plan.structures && !crate::rt::walks_unbuilt(&stage.shader.hash) {
+            if plan.memory && !plan.structures && !misses_listed && !crate::rt::walks_unbuilt(&stage.shader.hash) {
                 return false;
             }
             STORES.set(t.stores);

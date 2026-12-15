@@ -254,7 +254,7 @@ fn updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry() {
     let change = change_mod(&state, || -> Result<()> { panic!("changed mods") });
     assert_eq!(change.unwrap_err(), frozen);
     assert_eq!(guarded_pc_checks(&state, || ()).unwrap_err(), frozen);
-    let install = runtime_operation(&state, &state.base.join("vodka.exe"), |_| panic!("installed"));
+    let install = runtime_operation(&state, &state.base.join("vodka-gtx.exe"), |_| panic!("installed"));
     assert_eq!(install.err().unwrap().to_string(), frozen);
     assert!(*state.settings_io.try_lock().unwrap());
     assert!(state.operations.try_lock().is_ok());
@@ -264,7 +264,7 @@ fn updater_success_rejects_late_operations_and_cannot_be_thawed_by_a_retry() {
 fn updater_runtime_install_keeps_operations_exclusive_and_settings_available() {
     let temp = tempfile::tempdir().unwrap();
     let state = Launcher::new(temp.path().to_owned());
-    let exe = state.base.join("vodka.exe");
+    let exe = state.base.join("vodka-gtx.exe");
     fs::write(&exe, b"fixture").unwrap();
     runtime_operation(&state, &exe, |_| {
         assert!(!*state.settings_io.try_lock().unwrap());
@@ -498,7 +498,7 @@ async fn install_update(
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
-    ("releases", "https://github.com/skuza-oss/vodka/releases"),
+    ("releases", "https://github.com/vmtxx/vodka-gtx/releases"),
     ("report-issue", diagnostics::ISSUE_URL),
     ("fluxer", "https://fluxer.gg/KWtkSeP9"),
     ("kofi", "https://ko-fi.com/skuza"),
@@ -506,8 +506,8 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
 
-/// The folder `vodka.exe` runs from (its runtimes, the MFG ini), or the
-/// launcher's own folder when vodka.exe is not chosen yet.
+/// The folder `vodka-gtx.exe` runs from (its runtimes, the MFG ini), or the
+/// launcher's own folder when vodka-gtx.exe is not chosen yet.
 fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
     process::runtime_dir(&config.paths.larp_exe).unwrap_or_else(|_| state.base.clone())
 }
@@ -641,9 +641,9 @@ fn open_cache_rejects_missing_or_relative_paths_without_creating_them() {
 }
 
 /// The build's identity (`build.rs`), kept in the executable as
-/// `VODKA-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
+/// `VODKA-GTX-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
 #[used]
-static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("VODKA-GTX-BUILD-ID:", env!("VODKA_GTX_BUILD_ID"), ";");
 
 fn startup_failure(app: &AppHandle, error: anyhow::Error) {
     let message = format!("{error:#}");
@@ -674,7 +674,7 @@ fn main() {
     // Keep the release identity in stripped ELF binaries under linker GC.
     #[cfg(target_os = "linux")]
     std::hint::black_box(concat!(
-        "VODKA-SOURCE:", env!("VODKA_SOURCE_COMMIT"), ":", env!("CARGO_PKG_VERSION"), ";"
+        "VODKA-GTX-SOURCE:", env!("VODKA_GTX_SOURCE_COMMIT"), ":", env!("CARGO_PKG_VERSION"), ";"
     ));
     std::hint::black_box(BUILD_ID);
     tauri::Builder::default()
@@ -765,7 +765,7 @@ fn release_only_reuses_an_existing_legacy_configuration() {
 }
 
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("vodka-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file() || dir.join("vodka-gtx-portable.txt").is_file()
 }
 
 #[test]
@@ -773,7 +773,7 @@ fn portable_mode_accepts_a_marker_or_an_existing_configuration() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     assert!(!portable_directory(dir));
-    let marker = dir.join("vodka-portable.txt");
+    let marker = dir.join("vodka-gtx-portable.txt");
     fs::write(&marker, b"").unwrap();
     assert!(portable_directory(dir));
     assert!(!dir.join("launcher-config.json").exists());

@@ -29,7 +29,7 @@ function fixture(nvidia = true) {
     config: { launch: { console: 'series-s', resolution: '1920x1080' }, paths: { cacheDir: 'cache' } },
     shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
     setupChecks: [], selectedRuntimes: () => ({ pending: [], recommended: [] }),
-    isNvidiaGpu: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
+    isNvidiaGpu: () => nvidia, isRtxGpu: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
     el: id => elements[id], icons: { play: 'play', stop: 'stop' }, esc: String, tx: String,
     t: (key, ...values) => key.replace(/\{(\d+)\}/g, (_, index) => values[index]),
     pathsReady: () => true, getLanguage: () => 'en', formatDuration: ms => String(ms),
@@ -216,6 +216,7 @@ test('inline downloads require a known missing runtime and never offer DLSS on a
   assert.equal(s.runtimeNote('dlss'), '')
   assert.equal(s.runtimeNote('xess'), '')
   s.isNvidiaGpu = () => false
+  s.isRtxGpu = () => false
   s.packages = [{ id: 'mfg', status: 'Missing' }]
   assert.equal(s.runtimeNote('dlss'), '')
 })

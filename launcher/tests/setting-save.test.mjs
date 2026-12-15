@@ -4,11 +4,11 @@ import test from 'node:test'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
 import { segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
-import { vendor } from '../src/runtimePlan.ts'
+import { dlssCapable, vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
 const names = [
-  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu',
+  'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isRtxGpu', 'isIntelGpu',
   'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
 ]
 const variables = ['TITLE_CASE']
@@ -29,7 +29,7 @@ function launcher(hardware, saved) {
       ['hdr', { label: 'HDR' }], ['display_mode', { label: 'Display mode' }], ['texture_detail', { label: 'Texture detail' }],
     ]),
     segmentedTitleControls, titleSwitchOff, t: text => text, flashes: [],
-    vendor, hardware, hardwarePending: true,
+    vendor, dlssCapable, hardware, hardwarePending: true,
     flushSettingWrites(message) {
       state.flashes.push(message)
       state.batch = { ...state.pendingSettingWrites }

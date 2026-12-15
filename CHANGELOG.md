@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased - VODKA-GTX
+
+VODKA-GTX is a fork of [VODKA](https://github.com/skuza-oss/vodka) v0.7.3 aimed at GeForce GTX cards. The entries below this one are upstream VODKA's history.
+
+- Renamed the project to VODKA-GTX: `vodka-gtx.exe`, `vodka-gtx-launcher.exe`, `vodka-gtx-win64.zip`, `VODKA-GTX-Setup.exe`, app ID `app.skuza.vodka-gtx`, and `VODKA_GTX_*` environment variables. Install, config and data folders are renamed with it, so VODKA-GTX installs next to VODKA and shares no settings or caches with it. Existing `VODKA_*` variables are no longer read.
+- Repository links, the bug-report link and the launcher's "Open releases" button point to [vmtxx/vodka-gtx](https://github.com/vmtxx/vodka-gtx). Credits for upstream issues and pull requests still link to skuza-oss/vodka.
+- Turned off the launcher's automatic updates on every platform, so it never installs an upstream VODKA release over the GTX build. Download new releases manually.
+
+### Ray-miss mode for GPUs without DXR tier 1.1 (GeForce GTX)
+- **The game is no longer dark on GTX cards.** Below DXR tier 1.1, upstream VODKA skipped every ray-traced pass (global illumination, irradiance cache, shadows, reflections), so the image was dark. Those passes now run, and every ray misses. Sky and ambient light come back. Ray-traced shadows and ambient occlusion stay missing, and indoor areas can look too bright or show light leaking through walls. The mode turns on by itself on any device that reports a tier below 1.1, and the log names it (`host ray tracing: ray-miss mode`). Set `LARP_RT=miss` to try it on an RTX card.
+- The build compiles a ray-miss variant of each of the 59 replacements that trace rays: the same source after `shaders/ray_miss.hlsli`, whose query never finds a hit. The variants ship in `shader-replace/ray-miss/` in the ZIP, the installer and the Linux archive, and need no DXR at all. The translator lowers the ray-query sites it substitutes as misses in this mode, and the layer binds a placeholder buffer where those programs expected a structure, instead of dropping their dispatches.
+- The launcher no longer reports "One or more files differ from the bundled shader pack" for a release built here. It used to compare `shader-replace` with the checksum of the official pack, which only the release DXC reproduces. Now it compares with the shaders this checkout compiled, ray-miss variants included. A launcher built without compiled shaders skips that comparison.
+- GeForce GTX cards get AMD FSR as the recommendation instead of DLSS, which needs an RTX card. Auto, the graphics presets ("Apply FSR 2× Setup"), the recommended runtime downloads and the frame-generation choices all pick FSR. The DLSS-only options (DLSS presets, Ray Reconstruction, INT8, MFG-Unlocker) are greyed out on GTX cards. NVIDIA Reflex stays available, because GTX cards support it.
+- The launcher shows the original name, VODKA, again (window title, wordmark, messages). Files, folders, shortcuts, the app ID and the game's own log lines keep the VODKA-GTX name, so the fork never collides with an upstream install.
+- **First start rebuilds the shader and pipeline caches.** The translator and the warm-pipeline identity changed, so v0.7.2/v0.7.3 caches are not reused, on RTX cards too. Translations made in ray-miss mode are cached separately from those made with ray queries.
+
 ## 0.7.3 - Zero-rebuild RTX 40 tile fix, all-RTX DLSS 5, streaming & CPU pacing, unified Linux launcher
 
 **Upgrading from v0.7.2?** Keep your existing shader cache — v0.7.3 preserves all v0.7.2 CPU shader translations and cached pipelines with **zero full shader rebuild** (only the two guarded NVIDIA sun-tile compute pipelines compile once in milliseconds and stay cached).

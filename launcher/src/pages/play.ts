@@ -11,7 +11,7 @@ import {
   formatDuration,
   frameGenerationOptions,
   getFieldDimState,
-  isNvidiaGpu,
+  isRtxGpu,
   renderResolutionSelectHtml,
   renderSegmentedHtml,
   renderUpscalerModeSelectHtml,
@@ -195,7 +195,7 @@ function renderPresetRow(): { hint: string; control: string } {
 }
 
 function generatorSelect(disabled: boolean): string {
-  const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isNvidiaGpu())
+  const options = segmentedTitleControls.frame_generator.filter(option => option.value !== 'dlss' || isRtxGpu())
   const current = settingValue('frame_generator')
   return `<div class="select-wrap generator-select">
     <select class="select-native" id="quick-generator" aria-label="${tx('Frame generator')}" data-setting="frame_generator"${disabled ? ' disabled' : ''}>

@@ -209,13 +209,62 @@ fn off() -> bool {
                 tracing::info!("host ray tracing: LARP_RT=off, rays trace against an empty TLAS");
                 true
             }
-            "" | "hardware" => false,
+            // (ray-miss mode, [`ray_miss`]: no host structures at all)
+            "" | "hardware" | "miss" => false,
             value => {
                 tracing::warn!(value, "host ray tracing: invalid LARP_RT, using hardware");
                 false
             }
         }
     })
+}
+
+/// `LARP_RT=miss`: ray-miss mode ([`ray_miss`]) on a device that has DXR tier 1.1, to see
+/// on such a device what a device without it shows.
+pub(crate) fn miss_asked() -> bool {
+    std::env::var("LARP_RT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("miss"))
+}
+
+/// The device's ray-tracing tier (`D3D12_RAYTRACING_TIER`: 10 for 1.0, 11 for 1.1), 0 when
+/// it has none or does not say.
+pub(crate) fn device_tier(device: &ID3D12Device) -> i32 {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut options).cast(), size_of_val(&options) as u32)
+    };
+    if asked.is_ok() { options.RaytracingTier.0 } else { 0 }
+}
+
+/// **Ray-miss mode**: the host runs no inline ray query (a device below DXR tier 1.1, or
+/// `LARP_RT=miss`; `crate::host` tells the translator). Then no host structure is built, the
+/// translated sites miss (`larp_shader` `emit/rayquery.rs`) and the replacements that trace
+/// rays are their ray-miss variants (`crate::shader_replace`, `shaders/ray_miss.hlsli`). The
+/// programs that traced run instead of being dropped: what they read of a structure view,
+/// the positions or the counters is bound to [`miss_buffer`], which a miss never reads.
+pub(crate) fn ray_miss() -> bool {
+    !larp_shader::emit::host_ray_queries()
+}
+
+/// The buffer bound in ray-miss mode wherever a structure, an instance array, the positions'
+/// pool or the counters would be ([`ray_miss`]): zeroed, as large as the counters (which a
+/// replacement may add to), made at the first ask.
+fn miss_buffer() -> Option<u64> {
+    static BUFFER: OnceLock<Option<(ID3D12Resource, u64)>> = OnceLock::new();
+    BUFFER
+        .get_or_init(|| {
+            let bytes = u64::from(COUNTS_DWORDS) * 4;
+            let (buffer, data) = host()?.shared_buffer(crate::hostmem::Pool::RayTracing, bytes)?;
+            crate::host::name(&buffer, || "ray-miss placeholder".into());
+            // SAFETY: the mapping of a buffer of that many bytes; a live buffer kept for the
+            // process lifetime.
+            unsafe { std::ptr::write_bytes(data, 0, bytes as usize) };
+            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+            tracing::info!("host ray tracing: ray-miss mode, the programs that traced run, every ray a miss");
+            Some((buffer, gpu))
+        })
+        .as_ref()
+        .map(|&(_, gpu)| gpu)
 }
 
 /// Minimum aligned size for the title's bookkeeping while BVH builds are off.
@@ -232,7 +281,11 @@ fn ready() -> Option<&'static Ready> {
     READY
         .get_or_init(|| {
             let r = make_ready();
-            if r.is_none() {
+            if r.is_none() && ray_miss() {
+                tracing::info!(
+                    "host ray tracing: ray-miss mode, the title's build, rehydrate and copy calls make no structures"
+                );
+            } else if r.is_none() {
                 tracing::warn!(
                     "host ray tracing: off, the title's build, rehydrate and copy calls make no structures, and the \
                      dispatches of the programs translated with host queries are dropped"
@@ -251,6 +304,10 @@ fn made() -> Option<&'static Ready> {
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;
+    if ray_miss() {
+        TIER.store(device_tier(&host.device) as u64, Ordering::Relaxed);
+        return None;
+    }
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
     // SAFETY: a plain query into a struct of its size.
     let asked = unsafe {
@@ -2148,6 +2205,10 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
     let _ = view;
     let ready = made();
     let Some(ready) = ready else {
+        if ray_miss() {
+            // (a replacement's ray-miss variant: it reads neither; `miss_buffer`)
+            return miss_buffer().map(|gpu| (gpu, gpu));
+        }
         count(hash, P_DROPPED);
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -2871,6 +2932,10 @@ fn remove_stale(stale: &[(u64, u64)]) {
 /// dispatch is dropped (counted for `hash`).
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
     if made().is_none() {
+        if ray_miss() {
+            // (its ray-miss variant traces nothing it picks)
+            return true;
+        }
         count(hash, P_DROPPED);
         return false;
     }
@@ -2941,14 +3006,22 @@ fn heap_counts() -> [u64; 7] {
     [host, empty, h(H_RETIRED), h(H_RUN), h(H_UNREADY), h(H_DISPATCHES), h(H_NONE_SHOWN)]
 }
 
-/// The pool's address ([`SLOT_POOL`]); `None` before [`Ready`] is made.
+/// The pool's address ([`SLOT_POOL`]); `None` before [`Ready`] is made (in ray-miss mode
+/// [`miss_buffer`]).
 pub(crate) fn pool() -> Option<u64> {
-    Some(made()?.copies.gpu)
+    match made() {
+        Some(r) => Some(r.copies.gpu),
+        None => ray_miss().then(miss_buffer).flatten(),
+    }
 }
 
-/// The host address of the sites' counters (`larp_shader::emit::sites::SLOT_RT_COUNTS`).
+/// The host address of the sites' counters (`larp_shader::emit::sites::SLOT_RT_COUNTS`; in
+/// ray-miss mode [`miss_buffer`]).
 pub(crate) fn counters() -> Option<u64> {
-    made().map(|r| r.counts_gpu)
+    match made() {
+        Some(r) => Some(r.counts_gpu),
+        None => ray_miss().then(miss_buffer).flatten(),
+    }
 }
 
 /// A listed program bound with its walks (its translation without queries).

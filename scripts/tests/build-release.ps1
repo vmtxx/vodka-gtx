@@ -1,7 +1,7 @@
 # Run with Windows PowerShell and Python 3.10+. No Cargo, DXC, NSIS or network required.
 $ErrorActionPreference = 'Stop'
 $temp = [IO.Path]::GetTempPath()
-$fixture = Join-Path $temp ('vodka-package-[local]-' + [guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $temp ('vodka-gtx-package-[local]-' + [guid]::NewGuid().ToString('N'))
 $packager = Join-Path $fixture 'scripts\build-release.ps1'
 $mirror = Join-Path $PSScriptRoot '..\publish-mirror.ps1'
 $mirrorArgs = @{ Tag = 'v1.2.3'; Dist = Join-Path $fixture 'dist'; CheckAssets = $true }
@@ -63,9 +63,12 @@ try {
     $shadow = '191ecaed66eea3b1.compute'
     $odName = "shader-replace/nvidia-od/$shadow.dxil"
     foreach ($shader in 'aaaaaaaaaaaaaaaa.pixel', 'bbbbbbbbbbbbbbbb.compute', $shadow) {
-        Set-FixtureFile "shaders/replace/$shader.hlsl" 'fixture'
+        # One that traces rays ships its ray-miss variant too.
+        Set-FixtureFile "shaders/replace/$shader.hlsl" ($(if ($shader -like 'b*') { 'RayQuery<0> q;' } else { 'fixture' }))
         Set-FixtureFile "target/shader-replace/$shader.dxil" ('0' * 32)
     }
+    $missName = 'shader-replace/ray-miss/bbbbbbbbbbbbbbbb.compute.dxil'
+    Set-FixtureFile "target/$missName" ('3' * 32)
     $sidecars = foreach ($suffix in 'cbvs', 'srvs', 'tsrvs', 'tuavs') {
         $name = "bbbbbbbbbbbbbbbb.compute.$suffix"
         Set-FixtureFile "shaders/replace/$name" $suffix
@@ -74,8 +77,8 @@ try {
     }
     Set-FixtureFile "target/$odName" ('2' * 32)
     Set-FixtureFile 'target/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil' 'unrelated'
-    $id = 'VODKA-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
-    Set-FixtureFile 'target/x86_64-pc-windows-msvc/release/vodka.exe' $id
+    $id = 'VODKA-GTX-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
+    Set-FixtureFile 'target/x86_64-pc-windows-msvc/release/vodka-gtx.exe' $id
     Set-FixtureFile 'target/launcher/release/larp-launcher.exe' $id
     $native = Join-Path $target 'linux launcher'
     $header = [byte[]]::new(64)
@@ -86,7 +89,7 @@ try {
     $header[6] = 1
     $header[16] = 3
     $header[18] = 62
-    $stamp = $id + 'VODKA-SOURCE:' + ('a' * 40) + ':1.2.3;'
+    $stamp = $id + 'VODKA-GTX-SOURCE:' + ('a' * 40) + ':1.2.3;'
     $elf = [byte[]]($header + [Text.Encoding]::ASCII.GetBytes($stamp))
     [IO.File]::WriteAllBytes($native, $elf)
     $linuxBuild = @{ LinuxLauncher = $native; LinuxLauncherSha256 = (Get-FileHash -LiteralPath $native).Hash }
@@ -97,11 +100,11 @@ try {
         ForEach-Object { $_.FullName.Substring($fixture.Length).Replace('\', '/') }
     Set-FixtureFile '.git/info/exclude' (($baseline + '/dist/') -join "`n")
     foreach ($i in 1..7) { Set-FixtureFile "launcher/src-tauri/icons/icon-$i.png" 'draft' }
-    Set-FixtureFile 'dist/VODKA-Setup.exe' 'old installer'
-    Set-FixtureFile 'dist/vodka-win64.zip' 'old zip'
-    Set-FixtureFile 'dist/vodka-win64/README.md' 'old folder'
-    $setup = Join-Path $fixture 'dist\VODKA-Setup.exe'
-    $zip = Join-Path $fixture 'dist\vodka-win64.zip'
+    Set-FixtureFile 'dist/VODKA-GTX-Setup.exe' 'old installer'
+    Set-FixtureFile 'dist/vodka-gtx-win64.zip' 'old zip'
+    Set-FixtureFile 'dist/vodka-gtx-win64/README.md' 'old folder'
+    $setup = Join-Path $fixture 'dist\VODKA-GTX-Setup.exe'
+    $zip = Join-Path $fixture 'dist\vodka-gtx-win64.zip'
     # A missing installer tool must be diagnosed before checking an absent
     # binary, even in a checkout whose name contains wildcard characters.
     $oldNsis = $env:MAKENSIS
@@ -119,16 +122,16 @@ try {
     }
 
     $handle = [IO.File]::Open($setup, 'Open', 'Read', 'None')
-    try { Assert-PackageFailure 'VODKA-Setup\.exe' } finally { $handle.Dispose() }
+    try { Assert-PackageFailure 'VODKA-GTX-Setup\.exe' } finally { $handle.Dispose() }
     if ([IO.File]::ReadAllText($zip) -ne 'old zip') { throw 'Published zip with locked installer.' }
-    if ([IO.File]::ReadAllText((Join-Path $fixture 'dist\vodka-win64\README.md')) -ne 'old folder') {
+    if ([IO.File]::ReadAllText((Join-Path $fixture 'dist\vodka-gtx-win64\README.md')) -ne 'old folder') {
         throw 'Did not restore the previous folder with locked installer.'
     }
     & {
         # Dot-source only the fixture copy, in an isolated scope, to exercise
         # the real environment helper without invoking cargo, pnpm or NSIS.
         . $packager -TargetDir $target -SkipBuild -SkipInstaller
-        $key = 'VODKA_FIXTURE_' + [guid]::NewGuid().ToString('N')
+        $key = 'VODKA_GTX_FIXTURE_' + [guid]::NewGuid().ToString('N')
         try {
             Invoke-Build $fixture @{ $key = '1' } {
                 if ([Environment]::GetEnvironmentVariable($key) -ne '1') { throw 'Variable not set.' }
@@ -152,13 +155,13 @@ try {
     }
     if (Test-Path -LiteralPath $setup) { throw 'Stale installer survived.' }
     $sums = [IO.File]::ReadAllText((Join-Path $fixture 'dist\SHA256SUMS.txt')).Trim()
-    if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip") { throw 'Incorrect sums.' }
+    if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-gtx-win64.zip") { throw 'Incorrect sums.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $scripts = @($archive.Entries.FullName -like 'linux/*')
         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
-        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName) + $sidecars
+        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName, $missName) + $sidecars
         if (Compare-Object $expected $shaders) {
             throw "Unexpected packaged shaders: $shaders"
         }
@@ -169,11 +172,11 @@ try {
     } finally { $archive.Dispose() }
 
     # An old archive on disk must not join a Windows-only mirror upload.
-    $linuxName = 'vodka-linux-x86_64.tar.gz'
+    $linuxName = 'vodka-gtx-linux-x86_64.tar.gz'
     $linuxArchive = Join-Path $fixture "dist\$linuxName"
     Set-FixtureFile "dist/$linuxName" 'old archive'
     $assets = @(& $mirror @mirrorArgs)
-    if (Compare-Object @('vodka-win64.zip', 'SHA256SUMS.txt') $assets) { throw "Unexpected Windows assets: $assets" }
+    if (Compare-Object @('vodka-gtx-win64.zip', 'SHA256SUMS.txt') $assets) { throw "Unexpected Windows assets: $assets" }
 
     foreach ($bad in @(
         @{},
@@ -192,23 +195,32 @@ try {
     & $packager -TargetDir $target -SkipBuild -SkipInstaller -WithLinux @linuxBuild
     $sums = @(Get-Content -LiteralPath (Join-Path $fixture 'dist\SHA256SUMS.txt'))
     $expectedSums = @(
-        "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip"
+        "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-gtx-win64.zip"
         "$((Get-FileHash -LiteralPath $linuxArchive).Hash)  $linuxName"
     )
     if (Compare-Object $expectedSums $sums) { throw "Incorrect combined sums: $sums" }
     $assets = @(& $mirror @mirrorArgs)
-    if (Compare-Object @('vodka-win64.zip', $linuxName, 'SHA256SUMS.txt') $assets) { throw "Unexpected combined assets: $assets" }
+    if (Compare-Object @('vodka-gtx-win64.zip', $linuxName, 'SHA256SUMS.txt') $assets) { throw "Unexpected combined assets: $assets" }
     $entries = @(python -B -c "import sys, tarfile; print(*tarfile.open(sys.argv[1]).getnames(), sep='\n')" $linuxArchive)
-    if ($LASTEXITCODE -or 'vodka/vodka-launcher' -notin $entries -or
+    if ($LASTEXITCODE -or 'vodka-gtx/vodka-gtx-launcher' -notin $entries -or
         @($entries -like '*launcher*').Count -ne 1 -or @($entries -like '*.py').Count -ne 0 -or
-        (Compare-Object @($expected | ForEach-Object { "vodka/$_" }) @($entries -like 'vodka/shader-replace/*.*'))) {
+        (Compare-Object @($expected | ForEach-Object { "vodka-gtx/$_" }) @($entries -like 'vodka-gtx/shader-replace/*.*'))) {
         throw "Incorrect Linux archive: $entries"
     }
     [IO.File]::Delete($linuxArchive)
-    Assert-MirrorFailure 'Missing .*vodka-linux-x86_64\.tar\.gz'
+    Assert-MirrorFailure 'Missing .*vodka-gtx-linux-x86_64\.tar\.gz'
     # A valid ZIP digest elsewhere in SHA256SUMS.txt must not validate this archive.
     Copy-Item -LiteralPath $zip -Destination $linuxArchive
-    Assert-MirrorFailure 'does not match vodka-linux-x86_64\.tar\.gz'
+    Assert-MirrorFailure 'does not match vodka-gtx-linux-x86_64\.tar\.gz'
+
+    $missPath = Join-Path $fixture "target/$missName"
+    Remove-Item -LiteralPath $missPath
+    Assert-PackageFailure 'Missing shader output .*ray-miss'
+    Set-FixtureFile "target/$missName" ('3' * 32)
+    $extraMiss = 'dist/vodka-gtx-win64/shader-replace/ray-miss/cccccccccccccccc.compute.dxil'
+    Set-FixtureFile $extraMiss 'user file'
+    Assert-PackageFailure 'Move .*ray-miss.*cccccccccccccccc'
+    Remove-Item -LiteralPath (Join-Path $fixture $extraMiss)
 
     $odPath = Join-Path $fixture "target/$odName"
     Remove-Item -LiteralPath $odPath
@@ -221,7 +233,7 @@ try {
     [IO.File]::SetLastWriteTimeUtc($odPath, [DateTime]::UtcNow.AddDays(-1))
     Assert-PackageFailure 'nvidia-od.*incomplete or stale'
     Set-FixtureFile "target/$odName" ('2' * 32)
-    $extra = 'dist/vodka-win64/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil'
+    $extra = 'dist/vodka-gtx-win64/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil'
     Set-FixtureFile $extra 'user file'
     Assert-PackageFailure 'Move .*nvidia-od.*bbbbbbbbbbbbbbbb'
     Remove-Item -LiteralPath (Join-Path $fixture $extra)
@@ -249,6 +261,7 @@ try {
     Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.dxil' ('1' * 32)
     Set-FixtureFile "target/shader-replace/$shadow.dxil" ('0' * 32)
     Set-FixtureFile "target/$odName" ('2' * 32)
+    Set-FixtureFile "target/$missName" ('3' * 32)
     & $packager -TargetDir $target -SkipBuild -SkipInstaller -AllowDirty
     Write-Host 'Release packaging checks passed.'
 } finally {

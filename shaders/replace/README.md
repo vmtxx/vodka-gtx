@@ -192,6 +192,23 @@ RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, flags, mask, ray); ...
   its code), ends the query with `Abort()` there, and gives the code after it the count and the cap flag the
   walk leaves. Each file's header has its sites' caps and the console addresses of their compares.
 
+### Ray-miss variants (hosts without DXR tier 1.1)
+
+A host below DXR tier 1.1 cannot create a pipeline that holds an inline ray query. There (or with
+`LARP_RT=miss`) the layer runs in ray-miss mode (`crates/larp-gpu/src/rt.rs`, `ray_miss`). The build
+compiles every replacement whose source names `RayQuery` a second time, after `shaders/ray_miss.hlsli`,
+into `ray-miss/<hash>.<stage>.dxil`. The shim turns `RayQuery<flags>` into a query that ends with no hit:
+`Proceed()` is false, `CommittedStatus()` is `COMMITTED_NOTHING`, `CommittedRayT()` is the ray's t max.
+`RaytracingAccelerationStructure` becomes a `ByteAddressBuffer` that nothing reads. In ray-miss mode the
+layer loads the variant in place of the replacement, with the replacement's `.views`, `.interface` and
+promotion declarations, and binds a placeholder buffer of its own at the structure views, the positions
+and the counters. A replacement that traces rays and has no usable variant is not used. The translation
+of a program in the sites table lowers each site as a miss as well (`larp-shader` `emit/rayquery.rs`).
+
+Nothing to do for a new replacement: the build makes its variant. Keep it compiling with the shim:
+call only the query methods the shim defines, and do not name `RayQuery` in a replacement that traces
+nothing.
+
 ### The hit triangle's positions
 
 The host keeps, per host bottom level, a copy of its

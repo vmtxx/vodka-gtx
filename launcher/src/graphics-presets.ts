@@ -1,7 +1,7 @@
 import { advancedEngineFields, graphicsTabFields, postfxFields, upscalingTabFields, worldFields } from './controls'
 import { t } from './i18n'
 import { flushSettingWrites, saveConfig } from './persistence'
-import { formatChoiceLabel, isNvidiaGpu, settingValue } from './render'
+import { formatChoiceLabel, isRtxGpu, settingValue } from './render'
 import { state } from './state'
 import { type LaunchOptions, type Values } from './types'
 import { views } from './views'
@@ -36,7 +36,7 @@ function upscalingPreset(nvidia: boolean, mode: string): GraphicsPreset {
 }
 
 function graphicsPresets() {
-  const nvidia = isNvidiaGpu()
+  const nvidia = isRtxGpu()
   return profiles.map(profile => {
     const { launch, settings } = upscalingPreset(nvidia, profile.mode)
     launch.console = profile.console
@@ -65,7 +65,7 @@ function graphicsSnapshot(): string {
     .map(key => key in state.config.launch ? state.config.launch[key as keyof LaunchOptions] : settingValue(key)))
 }
 
-const snapshotKey = 'vodka.graphicsPreset'
+const snapshotKey = 'vodka-gtx.graphicsPreset'
 let snapshot: string | null = null
 function matchesPreset({ launch, settings }: GraphicsPreset): boolean {
   if (state.hardwarePending) return false
@@ -117,7 +117,7 @@ function upscalingPresetLabel(nvidia: boolean, mode = 'quality'): string {
 // The Settings shortcut changes only upscaling and frame generation.
 function applyBestPreset(): void {
   if (state.hardwarePending) return
-  const nvidia = isNvidiaGpu()
+  const nvidia = isRtxGpu()
   applyPreset(upscalingPreset(nvidia, 'quality'), upscalingPresetLabel(nvidia))
   views.refreshSettingsViewPreservingFocus()
 }

@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-Builds and packages the portable Windows x64 release (vodka.exe and vodka-launcher.exe).
+Builds and packages the portable Windows x64 release (vodka-gtx.exe and vodka-gtx-launcher.exe).
 .DESCRIPTION
 Both programs are built from the current checkout with a fresh build ID (commit + time) that is
 compiled into them (apps/larp/build.rs, launcher/src-tauri/build.rs). Before and after zipping,
 the script checks that both executables carry that ID, so an executable left over from an
 earlier build or another target folder can never be packaged (v0.4.14 shipped a stale
-vodka.exe that way). It also refuses a checkout with uncommitted changes and versions that
+vodka-gtx.exe that way). It also refuses a checkout with uncommitted changes and versions that
 disagree between the launcher manifests and CHANGELOG.md.
 .PARAMETER TargetDir
 Cargo output directory. Defaults to CARGO_TARGET_DIR, then the checkout's target directory.
@@ -17,7 +17,7 @@ of this script.
 .PARAMETER SkipInstaller
 Builds only portable packages and removes any previous installer from dist.
 .PARAMETER WithLinux
-Also package vodka-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
+Also package vodka-gtx-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
 Omitting this switch removes any previous Linux archive from dist.
 .PARAMETER LinuxLauncher
 Path to the native x86-64 Tauri launcher from a trusted Linux build of this commit.
@@ -29,7 +29,7 @@ With -SkipBuild the staged Windows executables provide the identity.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .EXAMPLE
-.\scripts\build-release.ps1 -TargetDir F:\DevCaches\vodka-fat
+.\scripts\build-release.ps1 -TargetDir F:\DevCaches\vodka-gtx-fat
 #>
 [CmdletBinding()]
 param(
@@ -106,10 +106,10 @@ function Find-Makensis {
     throw 'NSIS makensis.exe could not be found. Install NSIS, set MAKENSIS, or pass -SkipInstaller.'
 }
 
-# The build IDs (`VODKA-BUILD-ID:<commit12>-<yyyyMMddHHmmss>;`) found in an executable's bytes.
+# The build IDs (`VODKA-GTX-BUILD-ID:<commit12>-<yyyyMMddHHmmss>;`) found in an executable's bytes.
 function Get-BuildIds([byte[]]$Bytes) {
     $text = [Text.Encoding]::GetEncoding(28591).GetString($Bytes)
-    @([regex]::Matches($text, 'VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});') | ForEach-Object { $_.Groups[1].Value } |
+    @([regex]::Matches($text, 'VODKA-GTX-BUILD-ID:([0-9a-f]{12}-\d{14});') | ForEach-Object { $_.Groups[1].Value } |
         Select-Object -Unique)
 }
 
@@ -220,7 +220,7 @@ if ($WithLinux) {
     }
 }
 
-$exe = Join-Path $TargetDir "$targetTriple\release\vodka.exe"
+$exe = Join-Path $TargetDir "$targetTriple\release\vodka-gtx.exe"
 $launcherExe = Join-Path $launcherTargetDir 'release\larp-launcher.exe'
 
 if ($SkipBuild) {
@@ -268,7 +268,7 @@ if ($SkipBuild) {
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
     Invoke-Build $launcherDir @{ COREPACK_ENABLE_AUTO_PIN = '0' } { & $pnpm[0] @pnpmArgs run build }
 
-    # vodka.exe: fat LTO and one codegen unit, as the published builds are.
+    # vodka-gtx.exe: fat LTO and one codegen unit, as the published builds are.
     Invoke-Build $repo @{
         DXC = $dxc
         RUSTFLAGS = '-C target-cpu=x86-64-v3'
@@ -276,7 +276,7 @@ if ($SkipBuild) {
         CARGO_TARGET_DIR = $TargetDir
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-        VODKA_BUILD_ID = $buildId
+        VODKA_GTX_BUILD_ID = $buildId
     } { cargo build --release --locked -p larp --target $targetTriple }
 
     # Embed the web UI built above.
@@ -284,12 +284,12 @@ if ($SkipBuild) {
         RUSTFLAGS = $null
         CARGO_ENCODED_RUSTFLAGS = $null
         CARGO_TARGET_DIR = $launcherTargetDir
-        VODKA_BUILD_ID = $buildId
+        VODKA_GTX_BUILD_ID = $buildId
     } { cargo build --release --locked }
 }
 
-Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
-Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+Assert-BuildId 'vodka-gtx.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
+Assert-BuildId 'vodka-gtx-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
@@ -354,19 +354,26 @@ foreach ($source in $sources) {
         }
         $shaderFiles[$odName] = $od
     }
+    # A replacement that traces rays also ships its ray-miss variant (apps/larp/build.rs),
+    # for hosts without DXR tier 1.1.
+    if ($source.Extension -eq '.hlsl' -and (Get-Content -LiteralPath $source.FullName -Raw).Contains('RayQuery')) {
+        $missName = "ray-miss/$name"
+        $shaderFiles[$missName] = Get-ShaderOutput $source $missName
+    }
 }
+$rayMissNames = @($shaderFiles.Keys | Where-Object { $_.StartsWith('ray-miss/') } | ForEach-Object { $_.Substring(9) })
 
-$package = 'vodka-win64'
+$package = 'vodka-gtx-win64'
 $zipName = "$package.zip"
-$setupName = 'VODKA-Setup.exe'
-$linuxName = 'vodka-linux-x86_64.tar.gz'
+$setupName = 'VODKA-GTX-Setup.exe'
+$linuxName = 'vodka-gtx-linux-x86_64.tar.gz'
 $dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package
 $backup = Join-Path $stage 'previous'
 
-$rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
+$rootFiles = @('vodka-gtx.exe', 'vodka-gtx-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
     'linux' = '^((setup|run|common)\.sh|README\.md)$'
     'scripts' = '^get-runtimes\.ps1$'
@@ -410,6 +417,16 @@ if (Test-Path -LiteralPath $release) {
                     }
                     continue
                 }
+                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'ray-miss' -and
+                    -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    foreach ($miss in Get-ChildItem -LiteralPath $file.FullName -Force) {
+                        if ($miss.PSIsContainer -or ($miss.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                            $miss.Name -notin $rayMissNames) {
+                            throw "Move '$($miss.FullName)' out of the release folder before rebuilding."
+                        }
+                    }
+                    continue
+                }
                 if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                     $file.Name -notmatch $subfolders[$item.Name]) {
                     throw "Move '$($file.FullName)' out of the release folder before rebuilding."
@@ -426,13 +443,16 @@ try {
     foreach ($folder in $subfolders.Keys) {
         New-Item -ItemType Directory -Path (Join-Path $payload $folder) | Out-Null
     }
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'vodka.exe')
-    Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $payload 'vodka-launcher.exe')
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'vodka-gtx.exe')
+    Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $payload 'vodka-gtx-launcher.exe')
     foreach ($name in $copies.Keys) {
         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
     }
     if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
         New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od') | Out-Null
+    }
+    if ($rayMissNames.Count) {
+        New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\ray-miss') | Out-Null
     }
     foreach ($name in $shaderFiles.Keys) {
         Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
@@ -441,7 +461,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $stage $zipName
-    $entryNames = @('vodka.exe', 'vodka-launcher.exe') + @($copies.Keys) +
+    $entryNames = @('vodka-gtx.exe', 'vodka-gtx-launcher.exe') + @($copies.Keys) +
         @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -460,7 +480,7 @@ try {
         foreach ($entry in $archive.Entries) { $entries[$entry.FullName] = $entry }
         $missing = @($entryNames | Where-Object { -not $entries.ContainsKey($_) })
         if ($missing) { throw "The zip is missing: $($missing -join ', ')." }
-        foreach ($name in @('vodka.exe', 'vodka-launcher.exe')) {
+        foreach ($name in @('vodka-gtx.exe', 'vodka-gtx-launcher.exe')) {
             $memory = New-Object IO.MemoryStream
             $stream = $entries[$name].Open()
             try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
@@ -476,7 +496,7 @@ try {
 
     $setup = $null
     if ($makensis) {
-        $nsi = Join-Path $PSScriptRoot 'vodka-setup.nsi'
+        $nsi = Join-Path $PSScriptRoot 'vodka-gtx-setup.nsi'
         $icon = Join-Path $launcherDir 'src-tauri\icons\icon.ico'
         $setup = Join-Path $stage $setupName
         # Derive the uninstaller from the ZIP allowlist. User scripts and
@@ -490,6 +510,9 @@ try {
         }
         if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
             $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od"'
+        }
+        if ($rayMissNames.Count) {
+            $deletes += 'RMDir "$INSTDIR\shader-replace\ray-miss"'
         }
         Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
         Invoke-Build $repo @{} {

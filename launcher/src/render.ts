@@ -17,7 +17,7 @@ import {
   type SegmentedOption,
 } from './controls'
 import { getLanguage, t } from './i18n'
-import { runtimePlan, vendor } from './runtimePlan'
+import { dlssCapable, runtimePlan, vendor } from './runtimePlan'
 import { state } from './state'
 import { type Definition, type LaunchOptions, type Paths, type SetupCheck, type Values } from './types'
 import { esc, renderChoices, renderSwitch } from './ui'
@@ -101,6 +101,11 @@ function isNvidiaGpu(): boolean {
   return vendor(state.hardware) === 'nvidia'
 }
 
+/** An RTX card: DLSS and its frame generation are offered and recommended only there. */
+function isRtxGpu(): boolean {
+  return dlssCapable(state.hardware)
+}
+
 function isIntelGpu(): boolean {
   return vendor(state.hardware) === 'intel'
 }
@@ -116,7 +121,7 @@ function selectedRuntimes() {
 function frameGenerationOptions(): SegmentedOption[] {
   const gen = settingValue('frame_generator')
   const xessNonIntel = gen === 'xess' && !isIntelGpu()
-  const fsrOnly2x = gen === 'fsr' || (!isNvidiaGpu() && gen === 'default')
+  const fsrOnly2x = gen === 'fsr' || (!isRtxGpu() && gen === 'default')
   if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
   const reason = fsrOnly2x
     ? 'FSR Frame Generation supports 2× only.'
@@ -194,7 +199,7 @@ function runtimeNote(id: 'dlss' | 'xess'): string {
   }
   if (settingValue('frame_generator') !== 'dlss' || getFieldDimState('frame_generator').disabled) return ''
   const stack = dlssFgStackState()
-  if (!isNvidiaGpu() || !stack.checked || (stack.streamlineReady && stack.mfgReady)) return ''
+  if (!isRtxGpu() || !stack.checked || (stack.streamlineReady && stack.mfgReady)) return ''
   return `<div class="quick-runtime" role="note">
     <span>${tx("RTX 20/30/40 needs Streamline and MFG-Unlocker for DLSS Frame Generation. Until they're installed, the game uses FSR.")}</span>
     <button class="btn sm" type="button" data-action="install-dlss-fg">${tx('Install')}</button>
@@ -230,7 +235,8 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
     if (key === 'neural_rendering_scale' && !enabled) return { disabled: true }
   }
-  if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
+  if ((!isNvidiaGpu() && key === 'reflex')
+    || (!isRtxGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'mfgUnlocker', 'useMfgUnlocker'].includes(key))) {
     return { disabled: true, offHint: t('DLSS needs an RTX card. FSR works on most GPUs.') }
   }
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
@@ -276,7 +282,7 @@ function renderSegmentedHtml(
   disabled = false,
 ): string {
   const label = kind === 'setting' ? state.definitions.get(key)?.label : launchFields.find(f => f.key === key)?.label
-  if (!isNvidiaGpu() && (key === 'upscaler' || key === 'frame_generator')) {
+  if (!isRtxGpu() && (key === 'upscaler' || key === 'frame_generator')) {
     options = options.filter(option => option.value !== 'dlss')
     if (current === 'dlss') current = 'default'
   }
@@ -354,7 +360,7 @@ function isSeriesS(): boolean {
 }
 
 function nativeAvailable(): boolean {
-  return allowsNative(state.config.launch.console, state.config.launch.resolution, settingValue('upscaler'), isNvidiaGpu())
+  return allowsNative(state.config.launch.console, state.config.launch.resolution, settingValue('upscaler'), isRtxGpu())
 }
 
 // Keep a saved Native preference when changing profile or resolution. Display
@@ -377,7 +383,7 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const backend = settingValue('upscaler')
   const opts = ['default', ...choices].map(mode => {
     const label = mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
-    const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu())
+    const size = renderDimensions(profile, resolution, mode, backend, isRtxGpu())
     return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
   return `
@@ -673,6 +679,7 @@ export {
   isFieldModified,
   isIntelGpu,
   isNvidiaGpu,
+  isRtxGpu,
   isTitleModified,
   larpRootDir,
   launchChoiceLabel,

@@ -302,10 +302,10 @@ test('shortcut actions wait for pending settings, prevent double clicks and repo
   flush.resolve()
   await creating
   assert.deepEqual(calls, ['create'])
-  assert.equal(s.toast.textContent, 'Shortcut "VODKA" created on the desktop')
+  assert.equal(s.toast.textContent, 'Shortcut "VODKA-GTX" created on the desktop')
   s.createDesktopShortcut = async () => 'updated'
   await s.editShortcut('create', () => {})
-  assert.equal(s.toast.textContent, 'Shortcut "VODKA" updated on the desktop')
+  assert.equal(s.toast.textContent, 'Shortcut "VODKA-GTX" updated on the desktop')
   for (const [result, expected] of [['removed', 'Desktop shortcut removed'], ['absent', 'No quick-play shortcut found']]) {
     s.removeDesktopShortcut = async () => result
     await s.editShortcut('remove', () => {})

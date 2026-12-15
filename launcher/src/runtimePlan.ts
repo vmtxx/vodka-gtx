@@ -13,6 +13,14 @@ export function vendor(gpu?: Hardware): 'nvidia' | 'amd' | 'intel' | 'unknown' {
   return 'unknown'
 }
 
+/** An NVIDIA card that runs DLSS: an RTX one. GeForce GTX cards have no tensor cores, so
+ *  they get FSR, like AMD cards. An NVIDIA adapter without a name still counts as RTX. */
+export function dlssCapable(gpu?: Hardware): boolean {
+  if (vendor(gpu) !== 'nvidia') return false
+  const name = gpu?.gpu ?? ''
+  return !name.trim() || /\bRTX\b/i.test(name)
+}
+
 interface Selection {
   upscaler: string
   generator: string
@@ -25,7 +33,7 @@ interface Selection {
 export function runtimePlan(packages: Package[], gpu: Hardware | undefined, selected: Selection, agility = true) {
   if (!agility) packages = packages.filter(pkg => pkg.id !== 'agility')
   const target = vendor(gpu)
-  const rtx = target === 'nvidia'
+  const rtx = target === 'nvidia' && dlssCapable(gpu)
   const automatic = rtx ? 'dlss' : 'fsr'
   const provider = (value: string) =>
     value === 'default' || (!rtx && value === 'dlss') ? automatic : value

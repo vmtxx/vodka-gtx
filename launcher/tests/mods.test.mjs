@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
-import { runtimePlan, vendor } from '../src/runtimePlan.ts'
+import { dlssCapable, runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -71,6 +71,21 @@ test('only recommend packages needed by the selected GPU and features', () => {
   assert.equal(vendor({ vendorId: 0x1002, gpu: 'NVIDIA' }), 'amd')
   assert.equal(vendor({ gpu: 'Intel Arc' }), 'intel')
   assert.equal(vendor(), 'unknown')
+})
+test('GeForce GTX cards are recommended FSR instead of DLSS', () => {
+  const plan = (gpu, overrides) => runtimePlan(packages, { vendorId: 0x10de, gpu }, { ...settings, ...overrides }).recommended.map(p => p.id)
+  const gtx = 'NVIDIA GeForce GTX 1660 SUPER'
+  assert.deepEqual(plan(gtx), ['agility', 'sdl', 'fsr'])
+  assert.deepEqual(plan(gtx, { upscaler: 'dlss', generator: 'dlss', generation: '2x', rr: 'on', int8: true, unlocker: true }),
+    ['agility', 'sdl', 'fsr'])
+  assert.deepEqual(plan('NVIDIA GeForce RTX 3070'), ['agility', 'sdl', 'dlss'])
+  assert.equal(dlssCapable({ vendorId: 0x10de, gpu: gtx }), false)
+  assert.equal(dlssCapable({ vendorId: 0x10de, gpu: 'NVIDIA GeForce GTX 1080 Ti' }), false)
+  assert.equal(dlssCapable({ vendorId: 0x10de, gpu: 'NVIDIA GeForce RTX 4060 Laptop GPU' }), true)
+  assert.equal(dlssCapable({ vendorId: 0x10de, gpu: 'NVIDIA RTX A4000' }), true)
+  // (an NVIDIA adapter that says no name keeps DLSS, as before)
+  assert.equal(dlssCapable({ vendorId: 0x10de }), true)
+  assert.equal(dlssCapable({ vendorId: 0x1002, gpu: 'AMD Radeon RX 6700 XT' }), false)
 })
 test('an installed package with a mismatched hash still needs repair', () => {
   const altered = packages.map(p => ({ ...p, status: p.id === 'fsr' ? 'Installed' : p.id === 'mfg' ? 'Missing' : p.status }))

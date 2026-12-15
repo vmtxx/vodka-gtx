@@ -1,13 +1,13 @@
 import { icons } from '../../controls'
 import { presetOverrides, upscalingPresetLabel } from '../../graphics-presets'
 import { t } from '../../i18n'
-import { getFieldDimState, isBusyProcess, isNvidiaGpu, settingValue, tx } from '../../render'
+import { getFieldDimState, isBusyProcess, isRtxGpu, settingValue, tx } from '../../render'
 import { state } from '../../state'
 import { esc } from '../../ui'
 
 function renderUpscalingPreset(): string {
   if (state.hardwarePending) return ''
-  const nvidia = isNvidiaGpu()
+  const nvidia = isRtxGpu()
   const excluded = presetOverrides().length > 0
   return `<div class="upscaling-preset">
     <span class="setting-desc">${esc(upscalingPresetLabel(nvidia))}

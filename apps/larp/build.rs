@@ -13,7 +13,9 @@
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
 //! default, stated), plus a separate -Od tiled-shadow variant for affected
-//! Blackwell drivers. Validation is on and also writes the container's hash
+//! Blackwell drivers, and a ray-miss variant of each replacement that traces
+//! rays, under `ray-miss/`, for hosts without DXR tier 1.1
+//! (`shaders/ray_miss.hlsli`). Validation is on and also writes the container's hash
 //! (native D3D12 refuses a container without one outside developer mode);
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
 //!
@@ -41,14 +43,14 @@ fn main() {
     build_id();
 }
 
-/// Embeds `VODKA_BUILD_ID` (set by `scripts/build-release.ps1` to the commit
+/// Embeds `VODKA_GTX_BUILD_ID` (set by `scripts/build-release.ps1` to the commit
 /// and a per-build nonce; `dev` otherwise) as `BUILD_ID` in `main.rs`. The
 /// release script looks for that exact text in the executable it packages,
 /// so it cannot ship an executable left over from an earlier build.
 fn build_id() {
-    println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
-    let id = std::env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
-    println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    println!("cargo:rerun-if-env-changed=VODKA_GTX_BUILD_ID");
+    let id = std::env::var("VODKA_GTX_BUILD_ID").ok().filter(|v| !v.is_empty());
+    println!("cargo:rustc-env=VODKA_GTX_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
 }
 
 /// A replacement's stage names and dxc's target profiles.
@@ -122,7 +124,7 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, opt: &str) -> Resu
 /// The loader checks beside the executable and two directories above it.
 /// Only the usual `target/<triple>/<profile>` layout reaches the packager's
 /// shader folder that way. Stage the same files beside other Cargo builds.
-fn stage_replacements(out: &Path, built: &[PathBuf]) {
+fn stage_replacements(out: &Path, built: &[PathBuf], miss: &[PathBuf]) {
     let cargo_out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     // <profile>/build/larp-<hash>/out
     let Some(bin) = cargo_out.ancestors().nth(2)
@@ -147,7 +149,67 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
         if sidecar.is_file() {
             stage(&dir.join("nvidia-od"), &[sidecar]);
         }
+        if !miss.is_empty() {
+            stage(&dir.join(RAY_MISS), miss);
+        }
     }
+}
+
+/// The folder of the ray-miss variants, beside the replacements.
+const RAY_MISS: &str = "ray-miss";
+
+/// The ray-miss variant of every replacement that traces rays (its source names `RayQuery`):
+/// the source compiled after `shaders/ray_miss.hlsli`, which makes each query end with no hit,
+/// into `ray-miss/<name>.dxil`. A host without DXR tier 1.1 loads these in place of the
+/// replacements (`larp-gpu` `shader_replace`). Each is compiled from a two-line wrapper in
+/// `OUT_DIR` that includes the shim and then the source, so the source's own includes resolve
+/// beside it. Returns the outputs, fresh or rebuilt.
+fn ray_miss_variants(shaders: &Path, files: &[PathBuf], out: &Path, include: Option<SystemTime>, failed: &mut Vec<String>) -> Vec<PathBuf> {
+    let shim = shaders.join("ray_miss.hlsli");
+    let wrappers = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR")).join(RAY_MISS);
+    let dir = out.join(RAY_MISS);
+    let mut sources = Vec::new();
+    for path in files {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".hlsl")) else {
+            continue;
+        };
+        let Some(profile) = profile(name) else { continue };
+        let traces = std::fs::read_to_string(path).is_ok_and(|text| text.contains("RayQuery"));
+        if traces {
+            sources.push((path, name.to_owned(), profile));
+        }
+    }
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    for d in [&wrappers, &dir] {
+        std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("{}: {e}", d.display()));
+    }
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let forward = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let mut jobs = Vec::new();
+    let mut outputs = Vec::new();
+    for (path, name, profile) in &sources {
+        let wrapper = wrappers.join(format!("{name}.hlsl"));
+        let text = format!("#include \"{}\"\n#include \"{}\"\n", forward(&shim), forward(path));
+        if std::fs::read_to_string(&wrapper).ok().as_deref() != Some(text.as_str())
+            && let Err(e) = std::fs::write(&wrapper, &text)
+        {
+            failed.push(format!("{}: {e}", wrapper.display()));
+            continue;
+        }
+        let to = dir.join(format!("{name}.dxil"));
+        let from = modified(path);
+        let fresh = modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
+        if !fresh {
+            jobs.push((wrapper, to.clone(), *profile));
+        }
+        outputs.push(to);
+    }
+    let jobs: Vec<(&Path, PathBuf, &str, &str)> =
+        jobs.iter().map(|(wrapper, to, profile)| (wrapper.as_path(), to.clone(), *profile, "-O3")).collect();
+    compile_pending(jobs, failed);
+    outputs
 }
 
 // The output directory is locked across builds. Within a build every job
@@ -246,6 +308,7 @@ fn replacements() {
         }
     }
     compile_pending(jobs, &mut failed);
+    let miss = ray_miss_variants(&shaders, &files, &out, include, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
-    stage_replacements(&out, &built);
+    stage_replacements(&out, &built, &miss);
 }

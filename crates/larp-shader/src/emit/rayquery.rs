@@ -27,6 +27,15 @@
 //! X' (Committed):     outputs and committed fields from q's committed getters, the
 //!                     outputs' values at E where it missed -> X
 //! ```
+//!
+//! **Ray-miss mode.** A host without DXR tier 1.1 cannot create a pipeline that holds an
+//! inline ray query ([`set_host_ray_queries`]). There every site misses: no query, no
+//! structure view (no `t<SLOT_RTAS + k>`, no user-data dword for it), and each synthetic
+//! instruction gives what a query that committed nothing gives. The proceed flag is 0, so
+//! a candidate body is never entered; outputs are 0 where they say a hit, and their value
+//! at E where they carry the committed hit's t, kind or barycentrics.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::super::sites::{self, Kind, Meaning, RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, SAMPLE_DWORDS, SAMPLE_SITES, SAMPLES_AT, SAMPLES_KEPT, SITE_SAMPLES, SPARES, Synthetic, Tmin, USER_RTAS};
 use super::{Attr, Bin, Cast, Inst, Lower, Reg, Term, V, Why, pred};
@@ -37,6 +46,35 @@ use crate::native::RootType;
 /// setting this static flag lets the GPU driver/RT cores take the hardware
 /// triangle-only traversal fast path.
 const RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES: u32 = 0x200;
+
+static HOST_RAY_QUERIES: AtomicBool = AtomicBool::new(true);
+
+/// Tells the translator whether the host can run inline ray queries (DXR tier 1.1). Off,
+/// every site misses (ray-miss mode, above). Set with the host's other facts, before any
+/// translation or translation cache key is made.
+pub fn set_host_ray_queries(on: bool) {
+    HOST_RAY_QUERIES.store(on, Ordering::Relaxed);
+}
+
+/// Whether the host runs inline ray queries ([`set_host_ray_queries`]; true until told).
+pub fn host_ray_queries() -> bool {
+    HOST_RAY_QUERIES.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: ray-miss mode whatever the host.
+    pub(in crate::emit) static TEST_RAY_MISS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether sites lower as misses ([`set_host_ray_queries`]).
+fn ray_miss() -> bool {
+    #[cfg(test)]
+    if TEST_RAY_MISS.with(std::cell::Cell::get) {
+        return true;
+    }
+    !host_ray_queries()
+}
 
 /// What [`Lower::ray_query`] gives.
 struct Traced {
@@ -81,6 +119,9 @@ impl<'a> Lower<'a> {
     /// A synthetic instruction of [`sites`].
     pub(super) fn synthetic(&mut self, inst: &Inst, b: usize, i: usize, s: Synthetic) -> Result<(), Why> {
         let site = sites::site(s.site).ok_or("a ray-query site not in the table")?;
+        if ray_miss() && s.kind != Kind::Init {
+            return self.synthetic_miss(inst, b, i, s, site);
+        }
         match s.kind {
             Kind::Init => {
                 let zero = self.s.m.i32(0);
@@ -103,6 +144,70 @@ impl<'a> Lower<'a> {
             Kind::Candidate => self.ray_candidate(inst, b, i, s, site),
             Kind::Commit => self.ray_commit(inst, b, i, s, site),
             Kind::Committed => self.ray_committed(inst, b, i, s, site),
+        }
+    }
+
+    /// A synthetic instruction in ray-miss mode (the module's docs): what a query that
+    /// committed nothing gives, with no query and no structure view.
+    fn synthetic_miss(&mut self, inst: &Inst, b: usize, i: usize, s: Synthetic, site: &sites::Site) -> Result<(), Why> {
+        let zero = self.s.m.i32(0);
+        match s.kind {
+            Kind::Init => Ok(()),
+            Kind::Query => {
+                let guard = self.guard(b, i)?;
+                let miss = self.s.m.bool(false);
+                let t = site.needs_t().then(|| self.s.m.f32(0));
+                for &(reg, meaning) in site.outputs {
+                    let v = self.output(inst, reg, meaning, miss, t)?;
+                    self.write_placed(inst, Reg::V(reg), v, guard);
+                }
+                Ok(())
+            }
+            // Nothing is traced: the loop head's flag is 0 in every lane.
+            Kind::Trace => {
+                self.guard(b, i)?;
+                Ok(())
+            }
+            Kind::Proceed => {
+                self.write_placed(inst, s.proceed(), zero, None);
+                Ok(())
+            }
+            // Not reached (the flag is 0), but the body's code still reads these.
+            Kind::Candidate => {
+                let body = site.body.as_ref().ok_or("a candidate at a site without a body")?;
+                let guard = self.guard(b, i)?;
+                for &(reg, _) in body.candidates {
+                    self.write_placed(inst, Reg::V(reg), zero, guard);
+                }
+                for reg in s.candidate_fields() {
+                    self.write_placed(inst, reg, zero, guard);
+                }
+                Ok(())
+            }
+            Kind::Commit => {
+                site.body.as_ref().ok_or("a commit at a site without a body")?;
+                self.guard(b, i)?;
+                Ok(())
+            }
+            Kind::Committed => {
+                let guard = self.guard(b, i)?;
+                for &(reg, meaning) in site.outputs {
+                    let v = match meaning {
+                        Meaning::Hit | Meaning::Instance | Meaning::Zero => zero,
+                        // (the committed hit's t, kind or barycentrics: the value at E)
+                        Meaning::CommittedTOrEntry | Meaning::HitKind | Meaning::BaryI | Meaning::BaryJ => {
+                            let v = inst.read(Reg::V(reg)).ok_or("an unread output register")?;
+                            self.i32_of(v)?
+                        }
+                        Meaning::T => return Err("an output the committed hit cannot give"),
+                    };
+                    self.write_placed(inst, Reg::V(reg), v, guard);
+                }
+                for reg in s.committed_fields() {
+                    self.write_placed(inst, reg, zero, guard);
+                }
+                Ok(())
+            }
         }
     }
 

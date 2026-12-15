@@ -1,5 +1,5 @@
 //! Release guard for v0.7.2 (eeb86ae). Run after building larp with the release DXC.
-//! Set VODKA_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
+//! Set VODKA_GTX_SHADER_REPLACE_DIR to check a staged package instead of the build tree.
 //! Before building, use `-- --skip shipped_replacements` to check just the source invariants.
 //! A new executable still changes the manifest identity. These checks guard the
 //! formats and key inputs, not actual driver acceptance or a warm launch.
@@ -99,7 +99,7 @@ fn translation_inputs() {
     pin(
         "translator",
         larp_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+        "1506065ec305661b92e274a929982ba5556f42a9bf49c9c991a4f5686f75e043",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/larp-shader/src/emit");
@@ -144,7 +144,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "094189f202fbbfdb46989bfc2d258dd5c6ed4f1ef308f6432bfe4c5120dbb3f1",
+        "680b642e8637568c40ffe4dabeb9926d7aaf10ee69ffde1b515cb72a133fb6df",
     );
     pin(
         "pipeline keys",
@@ -235,11 +235,11 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
             "-NonInteractive",
             "-Command",
             r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
+            foreach ($name in $env:VODKA_GTX_HASH_FILES.Split('|')) {
                 (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
             }"#,
         ])
-        .env("VODKA_HASH_FILES", names.join("|"))
+        .env("VODKA_GTX_HASH_FILES", names.join("|"))
         .output()
         .unwrap();
     #[cfg(not(windows))]
@@ -265,14 +265,14 @@ fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
 
 #[test]
 fn shipped_replacements() {
-    let package = std::env::var_os("VODKA_SHADER_REPLACE_DIR");
+    let package = std::env::var_os("VODKA_GTX_SHADER_REPLACE_DIR");
     let dir = package
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| repo().join("target/shader-replace"));
     assert!(
         dir.is_dir(),
-        "missing {}: build larp first or set VODKA_SHADER_REPLACE_DIR to a staged shader-replace folder",
+        "missing {}: build larp first or set VODKA_GTX_SHADER_REPLACE_DIR to a staged shader-replace folder",
         dir.display()
     );
     let expected: BTreeMap<_, _> = SHA256SUMS
@@ -304,6 +304,11 @@ fn shipped_replacements() {
         if package.is_none() && RETIRED.contains(&stem) {
             continue;
         }
+        // VODKA-GTX's ray-miss variants are new beside the v0.7.2 pack: they are loaded only
+        // on hosts without DXR tier 1.1, in place of the replacements this test pins.
+        if name.starts_with("ray-miss/") {
+            continue;
+        }
         assert!(
             expected.contains_key(name.as_str()),
             "unexpected replacement: {name}"
@@ -326,7 +331,7 @@ fn shipped_replacements() {
     }
 }
 
-// From the published vodka-win64.zip (SHA-256
+// From the published vodka-gtx-win64.zip (SHA-256
 // 1409b689d96a380bb0b36298226e581eb538212732ccae8a753325f211e23760).
 const SHA256SUMS: &str = "\
 29a9b3b7e9771f6f13161212b82cc83ec6afad7132f9e17a9f675b0e4d6799e3  002e93a6cc2aa355.compute.dxil

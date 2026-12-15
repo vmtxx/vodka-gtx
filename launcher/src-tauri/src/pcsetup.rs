@@ -28,11 +28,10 @@ include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
-// The published v0.7.2 pack is unchanged in v0.7.3. Pin one digest over
-// the sorted release manifest (name, NUL, binary SHA-256), including the
-// guarded variant. Regenerate with bundled_shader_fingerprint when shipping
-// changed replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "0fa6e8f72eff21e413135767c7817a0e5c7a4218c5299b8c17e45dd4eca0fbd5";
+// One digest over the sorted release manifest (name, NUL, binary SHA-256),
+// including the guarded variant and the ray-miss variants: SHADER_PACK_SHA256
+// (build.rs) is made from the shaders this checkout compiled, so a release
+// built here matches its own DXC's output. Launcher-only builds have none.
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     use sha2::{Digest, Sha256};
@@ -56,6 +55,7 @@ fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
 fn bundled_fingerprint(dir: &Path) -> Result<String> {
     let mut names = RELEASE_SHADERS.to_vec();
     names.push(SHADOW_OD);
+    names.extend_from_slice(RAY_MISS_SHADERS);
     names.sort_unstable();
     shader_fingerprint(dir, &names)
 }
@@ -129,13 +129,18 @@ pub(crate) fn repair_bundled_promoted_sidecars(config: &Config, root: &Path) {
 // Keep the existing foreign-file cleanup separate. Damaged shipped files
 // need to be restored, never offered to the user as safe to delete.
 pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
+    check_shader_pack(config, root, SHADER_PACK_SHA256)
+}
+
+/// [`check_shader_replace`] against the digest `expected` (none: not compared).
+fn check_shader_pack(config: &Config, root: &Path, expected: Option<&str>) -> Check {
     if !config.paths.shader_replace.as_os_str().is_empty() {
         return shaders::check_shader_replace(config, root);
     }
     let dir = root.join("shader-replace");
     restore_promoted_sidecars(&dir);
     let mut check = shaders::check_shader_replace(config, root);
-    if !dir.is_dir() || check.fix.is_some() || dir.join(".vodka-build").is_dir() {
+    if !dir.is_dir() || check.fix.is_some() || dir.join(".vodka-gtx-build").is_dir() {
         return check;
     }
     if check.status != Status::Ok {
@@ -147,8 +152,12 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
         }
         return check;
     }
+    let Some(expected) = expected else {
+        // (a launcher built without the compiled shaders: nothing to compare with)
+        return check;
+    };
     let issue = match bundled_fingerprint(&dir) {
-        Ok(hash) if hash == SHADER_PACK_SHA256 => {
+        Ok(hash) if hash == expected => {
             if let Some(retired) = SHIPPED_SHADERS.iter().find(|name| {
                 RELEASE_SHADERS.binary_search(name).is_err() && dir.join(name).is_file()
             }) {
@@ -373,7 +382,7 @@ mod tests {
     fn setup_runner_rejects_invalid_checks_and_fixes() {
         let temp = tempfile::tempdir().unwrap();
         let title = temp.path().join(crate::config::GAME_EXE);
-        let launcher = temp.path().join("VODKA-Launcher.exe");
+        let launcher = temp.path().join("VODKA-GTX-Launcher.exe");
         let missing = temp.path().join("missing.exe");
         fs::write(&title, b"fixture").unwrap();
         fs::write(&launcher, b"fixture").unwrap();
@@ -569,7 +578,7 @@ mod shared_tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires the compiled shader pack built with the release DXC"]
+    #[ignore = "requires the compiled shader pack in target/shader-replace"]
     fn legacy_updater_repairs_the_release_pack_but_cannot_mask_damaged_dxil() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
         let temp = tempfile::tempdir().unwrap();
@@ -578,7 +587,8 @@ mod shared_tests {
         let mut config = Config::default();
         config.paths.shader_replace.clear();
         let mut skipped = Vec::new();
-        for name in RELEASE_SHADERS.iter().copied().chain([SHADOW_OD]) {
+        fs::create_dir_all(dir.join("ray-miss")).unwrap();
+        for name in RELEASE_SHADERS.iter().copied().chain([SHADOW_OD]).chain(RAY_MISS_SHADERS.iter().copied()) {
             if matches!(name.rsplit('.').next(), Some("dxil" | "views" | "interface")) {
                 fs::copy(source.join(name), dir.join(name)).unwrap();
             } else {
@@ -589,7 +599,7 @@ mod shared_tests {
         assert_eq!(shaders::check_shader_replace(&config, temp.path()).status, Status::Warn);
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Ok, "{}", check.detail);
-        assert_eq!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert_eq!(Some(bundled_fingerprint(&dir).unwrap().as_str()), SHADER_PACK_SHA256);
 
         for name in &skipped {
             fs::remove_file(dir.join(name)).unwrap();
@@ -600,7 +610,7 @@ mod shared_tests {
         assert_eq!(check.status, Status::Bad);
         assert!(check.detail.contains("differ") && check.fix.is_none());
         assert_eq!(fs::read(shader).unwrap(), b"tampered");
-        assert_ne!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        assert_ne!(Some(bundled_fingerprint(&dir).unwrap().as_str()), SHADER_PACK_SHA256);
     }
 
     #[test]
@@ -687,12 +697,21 @@ mod shared_tests {
         fs::create_dir_all(dir.join("nvidia-od")).unwrap();
         let mut config = Config::default();
         config.paths.shader_replace.clear();
-        for name in RELEASE_SHADERS.iter().copied().chain([SHADOW_OD]) {
+        fs::create_dir_all(dir.join("ray-miss")).unwrap();
+        for name in RELEASE_SHADERS.iter().copied().chain([SHADOW_OD]).chain(RAY_MISS_SHADERS.iter().copied()) {
             fs::write(dir.join(name), b"fixture").unwrap();
         }
+        let pin = Some("0".repeat(64));
+        let check_shader_replace = |config: &Config, root: &Path| check_shader_pack(config, root, pin.as_deref());
+        // Without a digest to compare with (a launcher-only build) the pack is not judged.
+        assert_eq!(check_shader_pack(&config, temp.path(), None).status, Status::Ok);
         let check = check_shader_replace(&config, temp.path());
         assert_eq!(check.status, Status::Bad);
         assert!(check.fix.is_none() && check.detail.contains("differ"));
+        let miss = RAY_MISS_SHADERS.first().expect("a replacement traces rays");
+        fs::remove_file(dir.join(miss)).unwrap();
+        assert!(check_shader_replace(&config, temp.path()).detail.contains(miss));
+        fs::write(dir.join(miss), b"fixture").unwrap();
         fs::remove_file(dir.join(SHADOW_OD)).unwrap();
         assert!(check_shader_replace(&config, temp.path()).detail.contains(SHADOW_OD));
         fs::remove_file(dir.join("2dc364df5d3278b8.compute.dxil")).unwrap();
@@ -703,10 +722,11 @@ mod shared_tests {
     }
 
     #[test]
-    #[ignore = "requires the compiled shader pack built with the release DXC"]
     fn bundled_shader_fingerprint() {
+        // The digest build.rs pinned is the one this check computes over the same files.
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/shader-replace");
-        assert_eq!(bundled_fingerprint(&dir).unwrap(), SHADER_PACK_SHA256);
+        let Some(pin) = SHADER_PACK_SHA256 else { return };
+        assert_eq!(bundled_fingerprint(&dir).unwrap(), pin);
     }
 
     #[test]

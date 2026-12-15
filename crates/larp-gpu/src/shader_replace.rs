@@ -4,7 +4,7 @@
 //! The folder ([`folder`]) is `LARP_SHADER_REPLACE=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout) and `..\..\shader-replace` from it (the
-//! build tree: the executable is `target\<target>\<profile>\vodka.exe`,
+//! build tree: the executable is `target\<target>\<profile>\vodka-gtx.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
 //! `larp run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
@@ -221,6 +221,12 @@ struct File {
 }
 
 impl File {
+    /// Whether it traces rays: it declares structure views, or picks structures from the
+    /// view heap.
+    fn traces(&self) -> bool {
+        !self.views.is_empty() || self.heap
+    }
+
     /// Older updaters copied the DXIL but skipped promotion declarations. Check
     /// each register before selecting a replacement or hashing it into the manifest.
     fn missing_promotion(&self) -> Option<&Binding> {
@@ -394,6 +400,37 @@ struct Replacements {
     files: HashMap<ReplacementKey, File>,
     // The folder opens before adapter selection. Only the affected host reads this file.
     shadow_od: OnceLock<Option<File>>,
+    /// The ray-miss variants of the files that trace rays ([`File::traces`]), by key, read
+    /// at the first ask in ray-miss mode (`crate::rt::ray_miss`); a file without a usable one
+    /// is not there.
+    ray_miss: OnceLock<HashMap<ReplacementKey, File>>,
+}
+
+/// The folder of the ray-miss variants beside the replacements (`apps/larp/build.rs`): each
+/// replacement that traces rays compiled after `shaders/ray_miss.hlsli`, so that every query
+/// misses and none needs DXR tier 1.1.
+const RAY_MISS: &str = "ray-miss";
+
+/// The ray-miss variant of `base` (`ray-miss/<its name>`), with `base`'s declarations: the
+/// structure views stay in the interface (bound to `crate::rt`'s placeholder), so the
+/// variant must bind no structure itself.
+fn ray_miss_variant(base: &File) -> Result<File, String> {
+    let name = base.path.file_name().ok_or("a file without a name")?;
+    let path = base.path.parent().ok_or("a file without a folder")?.join(RAY_MISS).join(name);
+    let (_, mut miss) = load(&path).map_err(|why| format!("{}: {why}", path.display()))?;
+    if miss.bindings.iter().any(Binding::structure) {
+        return Err(format!("{}: it binds a structure", path.display()));
+    }
+    miss.views.clone_from(&base.views);
+    miss.heap = base.heap;
+    miss.cbvs.clone_from(&base.cbvs);
+    miss.srvs.clone_from(&base.srvs);
+    miss.srv_shift_dword = base.srv_shift_dword;
+    miss.tsrvs.clone_from(&base.tsrvs);
+    miss.tsrv_shift_dword = base.tsrv_shift_dword;
+    miss.tuavs.clone_from(&base.tuavs);
+    miss.interface.clone_from(&base.interface);
+    Ok(miss)
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -477,6 +514,11 @@ impl Replacements {
     /// All lookups (including untranslated programs) and the warm manifest
     /// must agree. A missing or refused sidecar never falls back to -O3.
     fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
+        self.active_in(key, use_od, crate::rt::ray_miss())
+    }
+
+    /// [`Self::active`], in ray-miss mode (`miss`) or not.
+    fn active_in(&self, key: ReplacementKey, use_od: bool, miss: bool) -> Option<&File> {
         let base = self.files.get(&key)?;
         if base.uses_promoted_bindings() && !larp_shader::emit::promote_bindings_enabled() {
             return None;
@@ -489,6 +531,9 @@ impl Replacements {
             larp_shader::emit::heap_view_slot(),
         ) {
             return None;
+        }
+        if miss && base.traces() {
+            return self.ray_miss_files().get(&key);
         }
         if !self.needs_sidecar(key, use_od) {
             return Some(base);
@@ -514,13 +559,39 @@ impl Replacements {
             .as_ref()
     }
 
+    /// The ray-miss variants ([`Replacements::ray_miss`]), read at the first ask.
+    fn ray_miss_files(&self) -> &HashMap<ReplacementKey, File> {
+        self.ray_miss.get_or_init(|| {
+            let mut variants = HashMap::new();
+            let mut missing = 0usize;
+            for (&key, base) in self.files.iter().filter(|(_, f)| f.traces()) {
+                match ray_miss_variant(base) {
+                    Ok(file) => {
+                        variants.insert(key, file);
+                    }
+                    Err(why) => {
+                        missing += 1;
+                        tracing::warn!(%why, "ray-miss mode: no usable ray-miss variant, the translation is used");
+                    }
+                }
+            }
+            tracing::info!(variants = variants.len(), missing, "shader replacements: ray-miss variants read");
+            variants
+        })
+    }
+
     fn identity(&self, use_od: bool) -> [u8; 32] {
+        self.identity_in(use_od, crate::rt::ray_miss())
+    }
+
+    /// [`Self::identity`], in ray-miss mode (`miss`) or not.
+    fn identity_in(&self, use_od: bool, miss: bool) -> [u8; 32] {
         let mut hash = blake3::Hasher::new();
         // A replacement for another adapter must not change even the file
         // count. A missing required sidecar still needs its refusal marker.
         let mut selected = Vec::with_capacity(self.files.len());
         for &key in self.files.keys() {
-            let file = self.active(key, use_od);
+            let file = self.active_in(key, use_od, miss);
             let guarded = self.needs_sidecar(key, use_od);
             if file.is_some() || guarded {
                 selected.push((key, file, guarded));
@@ -829,7 +900,7 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         tracing::warn!(
             file = %file.path.display(),
             "shader replacement refused: {why}. \
-             Using the translation. Reinstall with VODKA-Setup.exe or extract the full vodka-win64.zip."
+             Using the translation. Reinstall with VODKA-GTX-Setup.exe or extract the full vodka-gtx-win64.zip."
         );
         false
     });
@@ -842,7 +913,7 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         refused,
         "shader replacements: folder read"
     );
-    Ok(Replacements { files, shadow_od: OnceLock::new() })
+    Ok(Replacements { files, shadow_od: OnceLock::new(), ray_miss: OnceLock::new() })
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -1769,7 +1840,7 @@ mod tests {
 
     fn packaged_dir() -> std::path::PathBuf {
         std::env::var_os("LARP_SHADER_REPLACE").map(std::path::PathBuf::from).unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/vodka-win64/shader-replace")
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/vodka-gtx-win64/shader-replace")
         })
     }
 
@@ -1882,6 +1953,38 @@ mod tests {
     }
 
     #[test]
+    fn ray_miss_mode_uses_only_the_variants_of_files_that_trace() {
+        let traced = |byte| {
+            let mut f = test_file(byte);
+            f.views = vec![super::View { k: 0, slot: 1, dword: 8, positions: true }];
+            f
+        };
+        let (traces, plain, unbuilt) = (
+            (ReplacementHash(1), "compute"),
+            (ReplacementHash(2), "compute"),
+            (ReplacementHash(3), "compute"),
+        );
+        let folder = Replacements {
+            files: [(traces, traced(1)), (plain, test_file(2)), (unbuilt, traced(3))].into(),
+            shadow_od: OnceLock::new(),
+            ray_miss: OnceLock::from(std::collections::HashMap::from([(traces, traced(11))])),
+        };
+        // With ray queries: every file as it is.
+        assert_eq!(folder.active_in(traces, false, false).unwrap().bytes, [1]);
+        assert_eq!(folder.active_in(unbuilt, false, false).unwrap().bytes, [3]);
+        // Ray-miss mode: a file that traces is its variant, or not used at all (its pipeline
+        // could not be made); one that traces nothing is used as it is.
+        assert_eq!(folder.active_in(traces, false, true).unwrap().bytes, [11]);
+        assert!(folder.active_in(unbuilt, false, true).is_none());
+        assert_eq!(folder.active_in(plain, false, true).unwrap().bytes, [2]);
+        // The warm manifest tells the two modes apart.
+        assert_ne!(folder.identity_in(false, true), folder.identity_in(false, false));
+        let mut heap = test_file(4);
+        heap.heap = true;
+        assert!(heap.traces() && traced(5).traces() && !test_file(6).traces());
+    }
+
+    #[test]
     fn promoted_table_dimensions_must_match_psv_even_for_typed_views() {
         let mut file = test_file(1);
         let binding = |kind, dimension| super::Binding {
@@ -1976,6 +2079,7 @@ mod tests {
         let folder = |base, od: Option<u8>| Replacements {
             files: [(SHADOW, file(base)), (pixel, file(3)), (other, file(4))].into(),
             shadow_od: od.map_or_else(OnceLock::new, |byte| OnceLock::from(Some(file(byte)))),
+            ray_miss: OnceLock::new(),
         };
         let mut portable = folder(1, None);
         let without_face = portable.identity(false);
@@ -2136,6 +2240,7 @@ mod tests {
         let folder = Replacements {
             files: std::collections::HashMap::from([(promoted_key, promoted_file), (plain_key, plain_file)]),
             shadow_od: OnceLock::new(),
+            ray_miss: OnceLock::new(),
         };
         // With promotions disabled on this thread, the promoted replacement is cleanly
         // bypassed (`None`, zero refusals) while non-promoted replacements stay active.

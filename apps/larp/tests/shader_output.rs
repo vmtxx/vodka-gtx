@@ -7,7 +7,7 @@ mod shader_output;
 
 #[test]
 fn staging_refreshes_its_own_files_but_preserves_custom_packs() {
-    let root = std::env::temp_dir().join(format!("vodka-shaders-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("vodka-gtx-shaders-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let dir = root.join("shader-replace");
     let name = "0000000000000000.compute.dxil";
@@ -30,7 +30,7 @@ fn staging_refreshes_its_own_files_but_preserves_custom_packs() {
 
 #[test]
 fn cargo_binary_finds_compiled_replacements_without_an_override() {
-    let exe = Path::new(env!("CARGO_BIN_EXE_vodka"));
+    let exe = Path::new(env!("CARGO_BIN_EXE_vodka-gtx"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let result = Command::new(exe)
         .env_remove("LARP_SHADER_REPLACE")
@@ -48,7 +48,7 @@ fn cargo_binary_finds_compiled_replacements_without_an_override() {
     let compiled = repo.join("target/shader-replace");
     let bin = exe.parent().unwrap();
     let staged = bin.join("shader-replace");
-    if !staged.join(".vodka-build").is_dir() {
+    if !staged.join(".vodka-gtx-build").is_dir() {
         return;
     }
     for entry in fs::read_dir(repo.join("shaders/replace")).unwrap() {
@@ -69,7 +69,7 @@ fn cargo_binary_finds_compiled_replacements_without_an_override() {
 fn incomplete_promoted_replacement_falls_back_to_translation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("../../target/shader-replace");
-    let dir = std::env::temp_dir().join(format!("vodka-promotions-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("vodka-gtx-promotions-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let name = "2dc364df5d3278b8.compute.dxil";
     let shader = dir.join(name);
@@ -78,7 +78,7 @@ fn incomplete_promoted_replacement_falls_back_to_translation() {
     // The loader reads its folder once per process. Exercise the same compiled
     // shader with an old updater's file set, then each partial and complete set.
     let check = |complete: bool| {
-        let result = Command::new(env!("CARGO_BIN_EXE_vodka"))
+        let result = Command::new(env!("CARGO_BIN_EXE_vodka-gtx"))
             .env("LARP_SHADER_REPLACE", &dir)
             .env("LARP_LOG", "info")
             .env("NO_COLOR", "1")
@@ -94,7 +94,7 @@ fn incomplete_promoted_replacement_falls_back_to_translation() {
             assert!(summary.contains("usable=1 ") && summary.contains("refused=0"), "{log}");
         } else {
             assert!(summary.contains("usable=0 ") && summary.contains("refused=1"), "{log}");
-            assert!(log.contains("VODKA-Setup.exe") && log.contains("vodka-win64.zip"), "{log}");
+            assert!(log.contains("VODKA-GTX-Setup.exe") && log.contains("vodka-gtx-win64.zip"), "{log}");
         }
     };
     check(false);
@@ -110,4 +110,44 @@ fn incomplete_promoted_replacement_falls_back_to_translation() {
     }
     check(true);
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// The shader feature flags (`SFI0`) of a compiled DXIL container.
+fn feature_flags(container: &[u8]) -> u64 {
+    assert_eq!(&container[..4], b"DXBC");
+    let word = |at: usize| u32::from_le_bytes(container[at..at + 4].try_into().unwrap()) as usize;
+    (0..word(28))
+        .map(|k| word(32 + 4 * k))
+        .find(|&part| &container[part..part + 4] == b"SFI0")
+        .map(|part| u64::from_le_bytes(container[part + 8..part + 16].try_into().unwrap()))
+        .expect("an SFI0 part")
+}
+
+/// D3D12's shader feature flag for inline ray tracing (DXR tier 1.1).
+const RAYTRACING_TIER_1_1: u64 = 0x10_0000;
+
+#[test]
+fn ray_miss_variants_need_no_ray_tracing_tier() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo = root.ancestors().nth(2).unwrap();
+    let compiled = repo.join("target/shader-replace");
+    let mut traced = Vec::new();
+    for entry in fs::read_dir(repo.join("shaders/replace")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("hlsl") {
+            continue;
+        }
+        let name = path.with_extension("dxil").file_name().unwrap().to_owned();
+        let miss = compiled.join("ray-miss").join(&name);
+        if !fs::read_to_string(&path).unwrap().contains("RayQuery") {
+            assert!(!miss.exists(), "{} traces no rays but has a ray-miss variant", miss.display());
+            continue;
+        }
+        let base = fs::read(compiled.join(&name)).unwrap();
+        assert_ne!(feature_flags(&base) & RAYTRACING_TIER_1_1, 0, "{name:?} should need DXR 1.1");
+        let miss = fs::read(&miss).unwrap_or_else(|e| panic!("{}: {e}", miss.display()));
+        assert_eq!(feature_flags(&miss) & RAYTRACING_TIER_1_1, 0, "{name:?}'s ray-miss variant needs DXR 1.1");
+        traced.push(name);
+    }
+    assert!(!traced.is_empty(), "no replacement traces rays");
 }
