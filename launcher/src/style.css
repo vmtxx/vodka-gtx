@@ -1715,6 +1715,11 @@ html[dir="rtl"] .console-empty {
   border-bottom: 0;
 }
 
+/* Keyboard & Mouse off: the bindings stay editable but read as inactive. */
+.kb-inactive {
+  opacity: 0.55;
+}
+
 .setting-row.is-dimmed .setting-label {
   color: var(--fg-muted);
 }
@@ -2857,4 +2862,19 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 
 .kb-sens-control .input.num {
   width: 108px;
+}
+
+.btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.storage-path {
+  font-size: 12px;
+  word-break: break-all;
+  user-select: text;
 }

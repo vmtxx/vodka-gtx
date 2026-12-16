@@ -16,6 +16,7 @@ mod runtimes;
 mod save_import;
 mod settings;
 mod shortcut;
+mod storage;
 mod updater;
 mod window_state;
 
@@ -622,6 +623,53 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     reply(open_directory(&logs))
 }
 
+/// The data and cache folders as saved: never paths sent by the page.
+fn saved_paths(state: &Launcher) -> Result<config::Paths> {
+    Ok(Config::read_saved(&state.base)?
+        .unwrap_or_else(|| Config::initial(&state.base))
+        .paths)
+}
+
+#[tauri::command]
+async fn storage_info(state: State<'_, Launcher>) -> Reply<storage::Info> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || reply(saved_paths(&state).and_then(|p| storage::info(&p))))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn clear_storage(state: State<'_, Launcher>, part: String) -> Reply<u64> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        let part = reply(storage::Part::parse(&part))?;
+        // The game reads and writes these folders while it runs.
+        if state.runner.busy() {
+            return Err("Close the game before deleting its data.".into());
+        }
+        let _settings = settings_write(&state.settings_io)?;
+        reply(saved_paths(&state).and_then(|p| storage::clear(&p, part)))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_storage(state: State<'_, Launcher>) -> Reply<()> {
+    let paths = reply(saved_paths(&state))?;
+    let dir = storage::root()
+        .filter(|root| paths.data_dir.starts_with(root) && paths.cache_dir.starts_with(root))
+        .unwrap_or(paths.data_dir);
+    reply((|| {
+        ensure!(dir.is_absolute(), "The data folder is not set.");
+        if !dir.is_dir() {
+            let _settings = settings_write(&state.settings_io).map_err(anyhow::Error::msg)?;
+            fs::create_dir_all(&dir).with_context(|| format!("Creating {}", dir.display()))?;
+        }
+        open_directory(&dir)
+    })())
+}
+
 #[tauri::command]
 fn open_cache(path: PathBuf) -> Reply<()> {
     reply((|| {
@@ -722,6 +770,9 @@ fn main() {
             install_update,
             open_logs,
             open_cache,
+            open_storage,
+            storage_info,
+            clear_storage,
             list_mods,
             check_mods_dir,
             toggle_mod,

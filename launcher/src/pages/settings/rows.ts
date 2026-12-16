@@ -14,6 +14,7 @@ import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderLauncherRows } from '../settings-launcher-rows'
 import { renderDlssRuntimeCallouts, renderUpscalingPreset } from './presets'
+import { renderStorage } from './storage'
 import type { Section } from './sections'
 
 function renderAppearanceSection(): string {
@@ -158,7 +159,7 @@ export function renderSection(section: Section, filtering: boolean): string {
     case 'game':
       return gameRows()
     case 'folders':
-      return folderRows()
+      return folderRows() + renderStorage()
     case 'advanced':
       return `${filtering ? '' : `<button type="button" class="btn sm ghost reload-ini" data-action="reload-settings"
           title="${tx('Reload settings.ini from disk')}">${icons.refresh}<span>${tx('Reload INI')}</span></button>`}

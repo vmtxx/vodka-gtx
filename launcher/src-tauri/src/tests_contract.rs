@@ -102,20 +102,25 @@ fn empty_config_has_the_windows_wire_defaults() {
 #[test]
 fn initial_paths_distinguish_working_directory_portable_and_base() {
     isolated(
-        |_, _| {},
+        |child, root| {
+            child.env("LOCALAPPDATA", root.join("local"));
+        },
         |root| {
             let base = root.join("app config");
             let install = root.join("install");
             let game = root.join("work");
             let initial = || Config::load(&base).unwrap().paths;
+            // Saves and caches default to the persistent folder outside the install.
+            let kept = root.join("local").join(crate::storage::ROOT_NAME);
             assert_eq!(
                 initial(),
                 Paths {
-                    data_dir: base.join("data"),
-                    cache_dir: base.join("cache"),
+                    data_dir: kept.join("data"),
+                    cache_dir: kept.join("cache"),
                     ..Paths::default()
                 }
             );
+            assert!(!kept.exists());
 
             fs::write(install.join("vodka-gtx-portable.txt"), "").unwrap();
             assert!(portable_directory(&install));

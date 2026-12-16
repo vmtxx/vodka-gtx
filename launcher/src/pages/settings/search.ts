@@ -35,6 +35,7 @@ export function searchAliases(key: string, def?: Definition): string[] {
   ]
   if (key.startsWith('runner-')) parts.push('Launch overrides', 'Inherit')
   if (key === 'importSaves') parts.push('Import saves')
+  if (key.startsWith('storage')) parts.push('Storage', 'Data folder', 'Delete', 'Shader cache', 'Saves')
   if (key === 'version') parts.push('Other versions', 'Previous versions')
   if (key === 'desktopShortcut') parts.push('Desktop shortcut', 'Create shortcut', 'Remove shortcut')
   if (key === 'rememberWindowState') parts.push('Remember window size and maximized state')

@@ -32,8 +32,10 @@ Everything else behaves as in VODKA v0.7.3, on which this fork is based.
   - The shader translator turns the ray queries it substitutes into misses.
   - The runtime binds a placeholder buffer where those passes expect ray-tracing data, instead of dropping them.
 
-  Sky and ambient light come back. **Ray-traced shadows and ambient occlusion stay missing**, and indoor areas can look too bright or leak light. The mode turns on by itself below tier 1.1, and the log says `host ray tracing: ray-miss mode`. Set `LARP_RT=miss` to force it on an RTX card for comparison.
+  Sky and ambient light come back. **Ray-traced shadows and ambient occlusion stay missing**, so nothing ever blocks sunlight or sky light: bright scenes can look washed out, and indoor areas can look too bright or leak light. The mode turns on by itself below tier 1.1, and the log says `host ray tracing: ray-miss mode`. Set `LARP_RT=miss` to force it on an RTX card for comparison.
 - **FSR is recommended on GTX cards instead of DLSS.** DLSS needs an RTX card. On a GTX card the launcher uses FSR for Auto, the graphics presets, the recommended runtime downloads and frame generation. It also greys out the DLSS-only options (DLSS preset, Ray Reconstruction, INT8, MFG-Unlocker). NVIDIA Reflex stays available.
+- **One data folder that survives reinstalls.** Saves, settings and shader caches live in `%LOCALAPPDATA%\VODKA-GTX-Data`, which the uninstaller never touches. **Settings → Folders → Storage** shows the folder and deletes any part of it.
+- **Controller-only switch.** **Settings → Mouse & Keyboard → Input → Mouse & Keyboard** in the launcher turns keyboard and mouse input off, so the game reads only controllers (from its next start).
 - **The launcher's shader check matches the build it ships with.** It verifies `shader-replace` against the shaders this checkout compiled, ray-miss variants included, rather than against upstream's official pack. That pack only matches when built with upstream's exact shader compiler.
 - **Separate from an upstream install.** Binaries, archives, folders, shortcuts, the launcher's app ID (`app.skuza.vodka-gtx`) and build variables (`VODKA_GTX_*`) carry the VODKA-GTX name, so both can be installed side by side. Inside the launcher the program is still called VODKA.
 - **No automatic updates.** The launcher never downloads or installs anything over itself, so an upstream VODKA release can never replace the GTX build. Download new versions by hand from this fork's releases.
@@ -86,7 +88,7 @@ AMD Radeon support (RDNA 2 and newer) is experimental, as in upstream. Start wit
 - **FSR** upscaler. Performance or Ultra Performance gain frame rate at the cost of a very blurry picture.
 - **FSR frame generation 2×** raises the displayed frame rate, not how responsive the game feels. FSR frame generation supports 2× only.
 
-The first start after installing or updating rebuilds the shader and pipeline caches, which takes a while.
+The first start after installing or updating rebuilds the shader and pipeline caches, which takes a while. **Settings → Folders → Storage** shows where your data is kept and how much space each part takes, and can delete the shader cache, the streaming cache, saves, save backups, game settings or everything.
 
 ### Command line
 
@@ -99,7 +101,7 @@ $env:LARP_RESOLUTION = '1920x1080'
 .\vodka-gtx.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
 ```
 
-Run `.\vodka-gtx.exe config` to see the active data and cache paths. The command line defaults to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`, the same folders as upstream; set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to keep them apart. The launcher keeps its own under `%APPDATA%\app.skuza.vodka-gtx`.
+Run `.\vodka-gtx.exe config` to see the active data and cache paths. The launcher and the command line both keep saves, settings and shader caches in **`%LOCALAPPDATA%\VODKA-GTX-Data`** (`data` and `cache`), outside the install, so removing or reinstalling VODKA-GTX keeps them and a new install finds them again. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other folders. A portable install (with `vodka-gtx-portable.txt`) keeps them beside the launcher instead. The launcher's own settings stay under `%APPDATA%\app.skuza.vodka-gtx`.
 
 To translate shaders ahead of time from the command line:
 

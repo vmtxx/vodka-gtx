@@ -50,7 +50,8 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
 
 /// `<name>` beside the running executable when that folder already exists
 /// (a portable install keeps `data` and `cache` there), else
-/// `%LOCALAPPDATA%/larp/<name>` (elsewhere the XDG or home cache).
+/// `%LOCALAPPDATA%/VODKA-GTX-Data/<name>`, the folder the launcher uses too
+/// (elsewhere the XDG or home cache, under `larp`).
 fn default_dir(name: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe().ok();
     if let Some(dir) = exe
@@ -66,8 +67,11 @@ fn default_dir(name: &str) -> Result<PathBuf> {
 fn default_dir_from(name: &str, var: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
     // An empty base would put user data in the current working directory.
     let var = |key| var(key).filter(|value| !value.is_empty());
-    let base = var("LOCALAPPDATA")
-        .or_else(|| var("XDG_CACHE_HOME"))
+    // Keep in step with the launcher's `storage::ROOT_NAME`.
+    if let Some(local) = var("LOCALAPPDATA") {
+        return Ok(PathBuf::from(local).join("VODKA-GTX-Data").join(name));
+    }
+    let base = var("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .context("cannot determine a user directory; set LARP_CACHE_DIR and LARP_DATA_DIR")?;
@@ -105,7 +109,7 @@ mod tests {
         ];
         assert_eq!(
             dir(&all).unwrap(),
-            Path::new("/local").join("larp").join("cache")
+            Path::new("/local").join("VODKA-GTX-Data").join("cache")
         );
         assert_eq!(
             dir(&all[..2]).unwrap(),

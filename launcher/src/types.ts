@@ -218,8 +218,20 @@ export interface LiveTelemetry {
   hasIntervalTotal?: boolean
 }
 
+export type StoragePart = 'shaders' | 'cache' | 'saves' | 'backups' | 'settings' | 'all'
+
+/** `storage_info`: the persistent data folder and what each part of it takes. */
+export interface StorageInfo {
+  /** `%LOCALAPPDATA%\VODKA-GTX-Data` when both folders are inside it. */
+  root: string | null
+  dataDir: string
+  cacheDir: string
+  parts: { part: StoragePart; bytes: number }[]
+  total: number
+}
+
 export interface Bindings {
-  /** bindings.ini `Enabled`; false when the user turned VODKA's mouse & keyboard off (e.g. for TrueKeys). Not editable in the UI, only round-tripped. */
+  /** bindings.ini `Enabled`: the Keybinds tab's Keyboard & Mouse switch. False for controller-only play (or input mods such as TrueKeys); the game reads it at start. */
   enabled: boolean
   sensitivity: number
   nativeAim: boolean

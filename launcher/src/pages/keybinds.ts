@@ -411,6 +411,21 @@ function renderKeybindsTab(): string {
     </div>
 
     <div class="adv-section">
+      <h3 class="adv-section-title">${tx('Input')}</h3>
+      <div class="flat-rows">
+        ${renderBindingSwitch('enabled', 'Mouse & Keyboard',
+          'Turn off to play with a controller only: the game then ignores the keyboard and mouse. Applies the next time the game starts.')}
+      </div>
+      ${b.enabled ? '' : `<div class="callout" role="note">
+        <div class="callout-body">
+          <span class="callout-icon">${icons.info}</span>
+          <p class="callout-text">${tx('Controller only: the settings below apply when Mouse & Keyboard is on again.')}</p>
+        </div>
+      </div>`}
+    </div>
+
+    <div class="${b.enabled ? 'kb-settings' : 'kb-settings kb-inactive'}">
+    <div class="adv-section">
       <h3 class="adv-section-title">${tx('Mouse, Aim & Sprint')}</h3>
       <div class="flat-rows">
         ${renderBindingSwitch('nativeAim', 'Native 1:1 Mouse Aim',
@@ -492,7 +507,8 @@ function renderKeybindsTab(): string {
       </div>
     </div>
 
-    ${groupsHtml}`
+    ${groupsHtml}
+    </div>`
 }
 
 function handleBindingClick(button: HTMLButtonElement): boolean {
@@ -539,6 +555,7 @@ function handleBindingClick(button: HTMLButtonElement): boolean {
 function handleBindingChange(target: HTMLInputElement | HTMLSelectElement): boolean {
   if (target.dataset.kbBool && state.bindingsState) {
     const key = target.dataset.kbBool as
+      | 'enabled'
       | 'nativeAim'
       | 'invertY'
       | 'menuMouse'
@@ -547,7 +564,15 @@ function handleBindingChange(target: HTMLInputElement | HTMLSelectElement): bool
       | 'autoPadLayout'
       | 'wheelWeaponSwitch'
     state.bindingsState[key] = (target as HTMLInputElement).checked
-    void persistBindings(t('Saved'))
+    if (key === 'enabled') {
+      views.drawSettingsTabContent()
+      el('kb-bool-enabled')?.focus({ preventScroll: true })
+      void persistBindings(state.bindingsState.enabled
+        ? t('Keyboard and mouse on. Restart the game to apply.')
+        : t('Controller only. Restart the game to apply.'))
+    } else {
+      void persistBindings(t('Saved'))
+    }
   } else if (target.dataset.kbNum && state.bindingsState) {
     const key = target.dataset.kbNum as 'aimSensitivity' | 'sensitivity'
     const parsed = Number.parseFloat(target.value)

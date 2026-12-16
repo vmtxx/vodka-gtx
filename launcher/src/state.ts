@@ -4,6 +4,8 @@ import { type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import {
   type Bindings,
+  type StorageInfo,
+  type StoragePart,
   type BindingsPayload,
   type Bootstrap,
   type Config,
@@ -85,6 +87,9 @@ class LauncherState {
   tokensOpen = false
   colorSaveTimer: number | undefined
   bindingsState: Bindings | undefined
+  /** Settings → Folders → Storage: measured on demand, cleared after a delete. */
+  storageInfo: StorageInfo | undefined
+  storageBusy: StoragePart | undefined
   bindingsSource: BindingsPayload['source'] | undefined
   bindingsLoading = false
   bindingsError: string | undefined

@@ -7,6 +7,9 @@ import { bindingDefaults } from './bindings'
 
 export type Section = { id: SettingsTab; label: string; keys: string[] }
 
+/** Settings → Folders → Storage rows (pages/settings/storage.ts). */
+export const storageRowKeys = ['storage', 'storage-shaders', 'storage-cache', 'storage-saves', 'storage-backups', 'storage-settings', 'storage-all']
+
 export function settingsSections(definitions: Iterable<Definition>, overrides: readonly string[] = []): Section[] {
   const sections: Record<SettingsTab, string[]> = {
     graphics: graphicsTabFields,
@@ -16,7 +19,7 @@ export function settingsSections(definitions: Iterable<Definition>, overrides: r
     keybinds: [...Object.keys(bindingDefaults), ...keybindGroups.flatMap(group => group.actions.map(action => action.key))],
     controller: dualsenseFields,
     game: ['language', 'uiScale', 'theme', 'palette', 'version', 'rememberWindowState', 'desktopShortcut', ...overrides.map(id => 'runner-' + id), ...gameTabLaunchFields],
-    folders: [...gameTabPathKeys, 'importSaves', 'driverProfile'],
+    folders: [...gameTabPathKeys, 'importSaves', 'driverProfile', ...storageRowKeys],
     advanced: [...advancedEngineFields, ...advancedOverrideFields, 'shaderReplace'],
     experimental: [...definitions].filter(def => def.advanced).map(def => def.key),
   }

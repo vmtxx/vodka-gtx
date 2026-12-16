@@ -59,14 +59,22 @@ pub fn initial(base: &Path) -> Config {
             PathBuf::new()
         }
     });
+    // Saves and caches default to the persistent folder outside the install
+    // (crate::storage), so removing or reinstalling the launcher keeps them. A
+    // portable install (settings beside the launcher) keeps them there instead.
+    let portable = beside == Some(base);
+    let persistent = |name| match crate::storage::root() {
+        Some(root) if !portable => root.join(name),
+        _ => base.join(name),
+    };
     let data_dir = from_env("LARP_DATA_DIR")
         .or_else(|| existing_subdir(&game_dir, "data"))
         .or_else(|| beside.and_then(|dir| existing_subdir(dir, "data")))
-        .unwrap_or_else(|| base.join("data"));
+        .unwrap_or_else(|| persistent("data"));
     // A portable install keeps its cache beside the launcher (#709).
     let cache_dir = from_env("LARP_CACHE_DIR")
         .or_else(|| beside.and_then(|dir| existing_subdir(dir, "cache")))
-        .unwrap_or_else(|| base.join("cache"));
+        .unwrap_or_else(|| persistent("cache"));
     Config {
         paths: Paths {
             game_dir,

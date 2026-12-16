@@ -245,6 +245,13 @@ impl Config {
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = crate::platform::migrate_core(&mut config.paths, beside.as_deref());
+                // Move saves and caches out of the settings folder into the persistent
+                // one (a portable install keeps them beside the launcher).
+                if beside.as_deref() != Some(base)
+                    && let Some(root) = crate::storage::root()
+                {
+                    dirty |= crate::storage::migrate(&mut config.paths, base, &root);
+                }
                 let clamped = config.launch.subrender_workers.clamp(5, 8);
                 if clamped != config.launch.subrender_workers {
                     config.launch.subrender_workers = clamped;

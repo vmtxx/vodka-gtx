@@ -16,7 +16,7 @@ registerHooks({
     return next(specifier.startsWith('.') && !specifier.endsWith('.ts') ? specifier + '.ts' : specifier, context)
   },
 })
-const { settingsSections, startOnly } = await import('../src/pages/settings/sections.ts')
+const { settingsSections, startOnly, storageRowKeys } = await import('../src/pages/settings/sections.ts')
 const { highlighted, matchesTerms, searchAliases, searchTerms } = await import('../src/pages/settings/search.ts')
 const rust = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const bindings = rust('../src-tauri/src/bindings.rs')
@@ -39,7 +39,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
   const expected = [
     ...[...launchFields, ...pathFields, ...definitions].map(f => f.key),
     ...actions, ...Object.keys(bindingDefaults),
-    'theme', 'palette', 'language', 'uiScale', 'version', 'importSaves', 'driverProfile',
+    'theme', 'palette', 'language', 'uiScale', 'version', 'importSaves', 'driverProfile', ...storageRowKeys,
     'rememberWindowState', 'desktopShortcut',
   ]
   const keys = sections.flatMap(s => s.keys)

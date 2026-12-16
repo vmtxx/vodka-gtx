@@ -837,12 +837,15 @@ pub fn edit(path: &Path, expected: &Source, bindings: Option<Bindings>) -> Resul
     // arbitrary INI lines as writable fields in the frontend payload.
     let mut extras = String::new();
     let clean = if let Some(bindings) = bindings {
-        let mut clean = validate_and_normalize(bindings)?;
+        // The editor's `enabled` wins: it is the Keyboard & Mouse switch on the
+        // Keybinds tab, and the digest check above proves the editor loaded
+        // this very file, so it never undoes an edit it did not see.
+        let clean = validate_and_normalize(bindings)?;
         if !original.is_empty() {
-            clean.enabled = parse_with_extras(original, |line| {
+            parse_with_extras(original, |line| {
                 extras.push_str(line);
                 extras.push('\n');
-            })?.enabled;
+            })?;
         }
         clean
     } else {
@@ -977,8 +980,8 @@ mod tests {
 
     #[test]
     fn enabled_off_survives_load_save_and_reset() {
-        // TrueKeys / input-mod users turn VODKA's mouse and keyboard off by
-        // hand; saving from the Keybinds tab must not turn it back on.
+        // TrueKeys / input-mod users and controller-only players turn VODKA's
+        // mouse and keyboard off; saving other edits must not turn it back on.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bindings.ini");
         fs::write(&path, "\u{FEFF}Enabled = 0\nSensitivity = 0.2\nA = Enter\n").unwrap();
@@ -1147,12 +1150,34 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_and_mouse_switch_turns_input_off_and_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bindings.ini");
+        fs::write(&path, "Sensitivity = 0.2\nA = Enter\n[Plugin]\nCustom = 42\n").unwrap();
+        let mut b = load(&path).unwrap().bindings.unwrap();
+        assert!(b.enabled);
+        b.enabled = false;
+        let saved = save(&path, b).unwrap().bindings.unwrap();
+        assert!(!saved.enabled);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\nEnabled = 0\n") && text.contains("Custom = 42"), "{text}");
+        let mut b = load(&path).unwrap().bindings.unwrap();
+        assert!(!b.enabled);
+        assert_eq!(b.keys["A"], vec!["Enter"]);
+        b.enabled = true;
+        save(&path, b).unwrap();
+        assert!(load(&path).unwrap().bindings.unwrap().enabled);
+        assert!(fs::read_to_string(&path).unwrap().contains("\nEnabled = 1\n"));
+    }
+
+    #[test]
     fn editing_bindings_preserves_unknown_assignments_with_their_sections() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bindings.ini");
         fs::write(&path, "[Controls]\nA = Comma\n").unwrap();
         let mut edited = load(&path).unwrap().bindings.unwrap();
         edited.keys.insert("A".to_owned(), vec!["Enter".to_owned()]);
+        edited.enabled = false;
         let updated = "[Controls]\nEnabled = 0\nA = Comma\n[Plugin]\nCustom = 42 # keep\n";
         fs::write(&path, updated).unwrap();
         for _ in 0..2 {

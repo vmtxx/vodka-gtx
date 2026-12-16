@@ -12,6 +12,7 @@ import { logsPage, renderLogActions, runLogAction } from './pages/logs'
 import { modsPage, refreshMods, runModAction } from './pages/mods'
 import { playHeading, playPage, updateFactsBar, updateQuickGraphics, updateShaderDrawer } from './pages/play'
 import { refreshSaveSources, runSaveAction, savesPage } from './pages/saves'
+import { runStorageAction } from './pages/settings/storage'
 import {
   applyBestPreset,
   drawSettingsTabContent,
@@ -600,6 +601,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'open-logs':
       await invoke<void>('open_logs')
+      break
+    case 'storage-open':
+    case 'storage-refresh':
+    case 'storage-clear':
+      await runStorageAction(name, triggerBtn)
       break
     case 'open-link':
       await invoke<void>('open_link', { name: triggerBtn?.dataset.link ?? '' })
